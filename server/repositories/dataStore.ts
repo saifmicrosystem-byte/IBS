@@ -1,0 +1,1099 @@
+import crypto from 'crypto';
+import { and, asc, count, desc, eq, inArray, or, sql } from 'drizzle-orm';
+import { pgDb } from '../../src/db/index.ts';
+import {
+  adminBootstraps,
+  attempts,
+  contests,
+  payments,
+  paymentSettings,
+  questions,
+  users,
+} from '../../src/db/schema.ts';
+import type {
+  ContestStatus,
+  DifficultyLevel,
+  IAdminBootstrap,
+  IAttempt,
+  IContest,
+  IPayment,
+  IPaymentSettings,
+  IQuestion,
+  IUser,
+  PaymentStatus,
+  QuestionMode,
+  UserRole,
+} from '../models/schemas.js';
+
+let seeded = false;
+let seedingInProgress = false;
+let seedPromise: Promise<void> | null = null;
+
+async function ensureSeeded(): Promise<void> {
+  if (seeded || seedingInProgress) return;
+  if (seedPromise) {
+    await seedPromise;
+    return;
+  }
+
+  seedPromise = (async () => {
+    seedingInProgress = true;
+    try {
+      const { seedInitialData } = await import('../services/seedService.js');
+      await seedInitialData();
+      seeded = true;
+    } catch (error) {
+      console.error('Lazy database seeding error:', error);
+    } finally {
+      seedingInProgress = false;
+      seedPromise = null;
+    }
+  })();
+
+  await seedPromise;
+}
+
+function parseSerialId(id: string): number | null {
+  const num = Number(id);
+  if (!Number.isInteger(num) || num <= 0) return null;
+  return num;
+}
+
+function wrapDbError(context: string, error: unknown): Error {
+  console.error(`Database query failed (${context}):`, error);
+  return new Error('Database query failed. Please try again later.', { cause: error });
+}
+
+function mapUser(row: typeof users.$inferSelect): IUser {
+  return {
+    _id: String(row.id),
+    uid: row.uid,
+    name: row.name,
+    email: row.email,
+    passwordHash: row.passwordHash,
+    role: (row.role === 'admin' ? 'admin' : 'student') as UserRole,
+    state: row.state || '',
+    institution: row.institution || '',
+    xp: row.xp,
+    streakDays: row.streakDays,
+    referralCode: row.referralCode || undefined,
+    walletBalancePaise: row.walletBalancePaise ?? 0,
+    currentRankTitle: row.currentRankTitle || 'Member',
+    createdAt: row.createdAt instanceof Date ? row.createdAt.toISOString() : String(row.createdAt),
+  };
+}
+
+function mapQuestion(row: typeof questions.$inferSelect): IQuestion {
+  return {
+    _id: String(row.id),
+    prompt: row.prompt,
+    options: Array.isArray(row.options) ? row.options : [],
+    correctOptionIndex: row.correctOptionIndex,
+    explanation: row.explanation,
+    subject: row.subject,
+    topic: row.topic,
+    difficulty: (row.difficulty as DifficultyLevel) || 'intermediate',
+    mode: (row.mode as QuestionMode) || 'both',
+    marks: row.marks,
+    negativeMarks: row.negativeMarks,
+    createdBy: row.createdBy || undefined,
+    createdAt: row.createdAt instanceof Date ? row.createdAt.toISOString() : String(row.createdAt),
+  };
+}
+
+function mapContest(row: typeof contests.$inferSelect): IContest {
+  return {
+    _id: String(row.id),
+    title: row.title,
+    subtitle: row.subtitle,
+    subject: row.subject,
+    entryFeeInr: row.entryFeeInr,
+    prizePoolInr: row.prizePoolInr,
+    durationMinutes: row.durationMinutes,
+    questionIds: Array.isArray(row.questionIds) ? row.questionIds : [],
+    questionCount: row.questionCount,
+    roundsCount: row.roundsCount,
+    questionsPerRound: row.questionsPerRound,
+    marksPerQuestion: row.marksPerQuestion,
+    negativeMarking: row.negativeMarking,
+    maxSeats: row.maxSeats,
+    enrolledCount: row.enrolledCount,
+    startsAt: row.startsAt,
+    endsAt: row.endsAt,
+    status: (row.status as ContestStatus) || 'live',
+    prizeBreakdown: Array.isArray(row.prizeBreakdown) ? row.prizeBreakdown : [],
+    createdAt: row.createdAt instanceof Date ? row.createdAt.toISOString() : String(row.createdAt),
+  };
+}
+
+function mapAttempt(row: typeof attempts.$inferSelect): IAttempt {
+  return {
+    _id: String(row.id),
+    userId: row.userId,
+    userName: row.userName,
+    userInstitution: row.userInstitution || '',
+    mode: row.mode === 'practice' ? 'practice' : 'scholarship',
+    contestId: row.contestId || undefined,
+    contestTitle: row.contestTitle || undefined,
+    subject: row.subject,
+    questionIds: Array.isArray(row.questionIds) ? row.questionIds : [],
+    answers: Array.isArray(row.answers) ? row.answers : [],
+    score: row.score,
+    maxScore: row.maxScore,
+    accuracy: row.accuracy,
+    correctCount: row.correctCount,
+    wrongCount: row.wrongCount,
+    skippedCount: row.skippedCount,
+    timeTakenSec: row.timeTakenSec,
+    timeTakenMs: row.timeTakenMs || row.timeTakenSec * 1000,
+    level: row.level ?? 1,
+    batchNumber: row.batchNumber ?? 1,
+    qualifiedNextLevel: Boolean(row.qualifiedNextLevel),
+    status: row.status === 'submitted' ? 'submitted' : 'in_progress',
+    startedAt: row.startedAt,
+    submittedAt: row.submittedAt || undefined,
+  };
+}
+
+function mapPayment(row: typeof payments.$inferSelect): IPayment {
+  return {
+    _id: String(row.id),
+    userId: row.userId,
+    userName: row.userName,
+    userEmail: row.userEmail,
+    contestId: row.contestId,
+    contestTitle: row.contestTitle,
+    orderId: row.orderId,
+    paymentId: row.paymentId || undefined,
+    signature: row.signature || undefined,
+    utrNumber: row.utrNumber || undefined,
+    payerUpiId: row.payerUpiId || undefined,
+    utrSubmittedAt: row.utrSubmittedAt || undefined,
+    approvedBy: row.approvedBy || undefined,
+    reviewNote: row.reviewNote || undefined,
+    amountInr: row.amountInr,
+    currency: 'INR',
+    method: row.method,
+    gateway:
+      row.gateway === 'razorpay'
+        ? 'razorpay'
+        : row.gateway === 'manual_upi'
+        ? 'manual_upi'
+        : 'sandbox_hmac',
+    status: (row.status as PaymentStatus) || 'created',
+    createdAt: row.createdAt instanceof Date ? row.createdAt.toISOString() : String(row.createdAt),
+    paidAt: row.paidAt || undefined,
+  };
+}
+
+function mapAdminBootstrap(row: typeof adminBootstraps.$inferSelect): IAdminBootstrap {
+  return {
+    _id: String(row.id),
+    adminEmail: row.adminEmail,
+    passcodeHash: row.passcodeHash,
+    claimedAt: row.claimedAt instanceof Date ? row.claimedAt.toISOString() : String(row.claimedAt),
+  };
+}
+
+export function getDatabaseEngine(): 'postgresql' {
+  return 'postgresql';
+}
+
+export const db = {
+  users: {
+    async findByEmail(email: string): Promise<IUser | null> {
+      try {
+        const normalized = email.trim().toLowerCase();
+        const rows = await pgDb.select().from(users).where(eq(users.email, normalized)).limit(1);
+        return rows[0] ? mapUser(rows[0]) : null;
+      } catch (err) {
+        throw wrapDbError('users.findByEmail', err);
+      }
+    },
+
+    async findById(id: string): Promise<IUser | null> {
+      try {
+        const numId = parseSerialId(id);
+        if (numId !== null) {
+          const rows = await pgDb.select().from(users).where(eq(users.id, numId)).limit(1);
+          if (rows[0]) return mapUser(rows[0]);
+        }
+        const byUid = await pgDb.select().from(users).where(eq(users.uid, id)).limit(1);
+        return byUid[0] ? mapUser(byUid[0]) : null;
+      } catch (err) {
+        throw wrapDbError('users.findById', err);
+      }
+    },
+
+    async create(data: Omit<IUser, '_id' | 'createdAt'>): Promise<IUser> {
+      try {
+        const uid = data.uid || `local_${crypto.randomUUID()}`;
+        const referralCode = data.referralCode || `IBS${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+        const inserted = await pgDb
+          .insert(users)
+          .values({
+            uid,
+            name: data.name,
+            email: data.email.trim().toLowerCase(),
+            passwordHash: data.passwordHash,
+            role: data.role,
+            state: data.state || '',
+            institution: data.institution || '',
+            xp: data.xp,
+            streakDays: data.streakDays,
+            referralCode,
+          })
+          .returning();
+        return mapUser(inserted[0]);
+      } catch (err) {
+        throw wrapDbError('users.create', err);
+      }
+    },
+
+    async incrementXp(id: string, xpDelta: number): Promise<void> {
+      try {
+        const numId = parseSerialId(id);
+        if (numId === null) return;
+        await pgDb
+          .update(users)
+          .set({ xp: sql`${users.xp} + ${xpDelta}` })
+          .where(eq(users.id, numId));
+      } catch (err) {
+        throw wrapDbError('users.incrementXp', err);
+      }
+    },
+
+    async count(): Promise<number> {
+      await ensureSeeded();
+      try {
+        const res = await pgDb.select({ value: count() }).from(users);
+        return Number(res[0]?.value ?? 0);
+      } catch (err) {
+        throw wrapDbError('users.count', err);
+      }
+    },
+
+    async listAll(): Promise<IUser[]> {
+      await ensureSeeded();
+      try {
+        const rows = await pgDb.select().from(users).orderBy(desc(users.xp));
+        return rows.map(mapUser);
+      } catch (err) {
+        throw wrapDbError('users.listAll', err);
+      }
+    },
+  },
+
+  questions: {
+    async count(): Promise<number> {
+      await ensureSeeded();
+      try {
+        const res = await pgDb.select({ value: count() }).from(questions);
+        return Number(res[0]?.value ?? 0);
+      } catch (err) {
+        throw wrapDbError('questions.count', err);
+      }
+    },
+
+    async find(filter: { subject?: string; difficulty?: string; mode?: string; search?: string } = {}): Promise<IQuestion[]> {
+      await ensureSeeded();
+      try {
+        const conditions = [];
+        if (filter.subject && filter.subject !== 'all') {
+          conditions.push(eq(questions.subject, filter.subject));
+        }
+        if (filter.difficulty && filter.difficulty !== 'all') {
+          conditions.push(eq(questions.difficulty, filter.difficulty));
+        }
+        if (filter.mode && filter.mode !== 'all') {
+          conditions.push(or(eq(questions.mode, filter.mode), eq(questions.mode, 'both'))!);
+        }
+
+        const query = conditions.length > 0
+          ? pgDb.select().from(questions).where(and(...conditions)).orderBy(desc(questions.createdAt))
+          : pgDb.select().from(questions).orderBy(desc(questions.createdAt));
+
+        let list = (await query).map(mapQuestion);
+        if (filter.search) {
+          const s = filter.search.toLowerCase();
+          list = list.filter(
+            (q) =>
+              q.prompt.toLowerCase().includes(s) ||
+              q.topic.toLowerCase().includes(s) ||
+              q.subject.toLowerCase().includes(s)
+          );
+        }
+        return list;
+      } catch (err) {
+        throw wrapDbError('questions.find', err);
+      }
+    },
+
+    async findByIds(ids: string[]): Promise<IQuestion[]> {
+      await ensureSeeded();
+      try {
+        const numIds = ids.map(parseSerialId).filter((n): n is number => n !== null);
+        if (numIds.length === 0) return [];
+        const rows = await pgDb.select().from(questions).where(inArray(questions.id, numIds));
+        return rows.map(mapQuestion);
+      } catch (err) {
+        throw wrapDbError('questions.findByIds', err);
+      }
+    },
+
+    async create(data: Omit<IQuestion, '_id' | 'createdAt'>): Promise<IQuestion> {
+      try {
+        const inserted = await pgDb
+          .insert(questions)
+          .values({
+            prompt: data.prompt,
+            options: data.options,
+            correctOptionIndex: data.correctOptionIndex,
+            explanation: data.explanation,
+            subject: data.subject,
+            topic: data.topic,
+            difficulty: data.difficulty,
+            mode: data.mode,
+            marks: data.marks,
+            negativeMarks: data.negativeMarks,
+            createdBy: data.createdBy || null,
+          })
+          .returning();
+        return mapQuestion(inserted[0]);
+      } catch (err) {
+        throw wrapDbError('questions.create', err);
+      }
+    },
+
+    async createMany(items: Omit<IQuestion, '_id' | 'createdAt'>[]): Promise<IQuestion[]> {
+      if (items.length === 0) return [];
+      try {
+        const inserted = await pgDb
+          .insert(questions)
+          .values(
+            items.map((item) => ({
+              prompt: item.prompt,
+              options: item.options,
+              correctOptionIndex: item.correctOptionIndex,
+              explanation: item.explanation,
+              subject: item.subject,
+              topic: item.topic,
+              difficulty: item.difficulty,
+              mode: item.mode,
+              marks: item.marks,
+              negativeMarks: item.negativeMarks,
+              createdBy: item.createdBy || null,
+            }))
+          )
+          .returning();
+        return inserted.map(mapQuestion);
+      } catch (err) {
+        throw wrapDbError('questions.createMany', err);
+      }
+    },
+
+    async update(id: string, patch: Partial<IQuestion>): Promise<IQuestion | null> {
+      try {
+        const numId = parseSerialId(id);
+        if (numId === null) return null;
+        const { _id: _omitId, createdAt: _omitCreatedAt, ...safePatch } = patch;
+        const updated = await pgDb
+          .update(questions)
+          .set(safePatch)
+          .where(eq(questions.id, numId))
+          .returning();
+        return updated[0] ? mapQuestion(updated[0]) : null;
+      } catch (err) {
+        throw wrapDbError('questions.update', err);
+      }
+    },
+
+    async delete(id: string): Promise<boolean> {
+      try {
+        const numId = parseSerialId(id);
+        if (numId === null) return false;
+        const deleted = await pgDb.delete(questions).where(eq(questions.id, numId)).returning({ id: questions.id });
+        return deleted.length > 0;
+      } catch (err) {
+        throw wrapDbError('questions.delete', err);
+      }
+    },
+  },
+
+  contests: {
+    async count(): Promise<number> {
+      await ensureSeeded();
+      try {
+        const res = await pgDb.select({ value: count() }).from(contests);
+        return Number(res[0]?.value ?? 0);
+      } catch (err) {
+        throw wrapDbError('contests.count', err);
+      }
+    },
+
+    async findAll(): Promise<IContest[]> {
+      await ensureSeeded();
+      try {
+        const rows = await pgDb.select().from(contests).orderBy(desc(contests.createdAt));
+        return rows.map(mapContest);
+      } catch (err) {
+        throw wrapDbError('contests.findAll', err);
+      }
+    },
+
+    async findById(id: string): Promise<IContest | null> {
+      await ensureSeeded();
+      try {
+        const numId = parseSerialId(id);
+        if (numId === null) return null;
+        const rows = await pgDb.select().from(contests).where(eq(contests.id, numId)).limit(1);
+        return rows[0] ? mapContest(rows[0]) : null;
+      } catch (err) {
+        throw wrapDbError('contests.findById', err);
+      }
+    },
+
+    async create(data: Omit<IContest, '_id' | 'createdAt'>): Promise<IContest> {
+      try {
+        const inserted = await pgDb
+          .insert(contests)
+          .values({
+            title: data.title,
+            subtitle: data.subtitle,
+            subject: data.subject,
+            entryFeeInr: data.entryFeeInr,
+            prizePoolInr: data.prizePoolInr,
+            durationMinutes: data.durationMinutes,
+            questionIds: data.questionIds,
+            questionCount: data.questionCount,
+            roundsCount: data.roundsCount ?? 10,
+            questionsPerRound: data.questionsPerRound ?? 5,
+            marksPerQuestion: data.marksPerQuestion,
+            negativeMarking: data.negativeMarking,
+            maxSeats: data.maxSeats,
+            enrolledCount: data.enrolledCount,
+            startsAt: data.startsAt,
+            endsAt: data.endsAt,
+            status: data.status,
+            prizeBreakdown: data.prizeBreakdown,
+          })
+          .returning();
+        return mapContest(inserted[0]);
+      } catch (err) {
+        throw wrapDbError('contests.create', err);
+      }
+    },
+
+    async update(id: string, patch: Partial<IContest>): Promise<IContest | null> {
+      try {
+        const numId = parseSerialId(id);
+        if (numId === null) return null;
+        const { _id: _omitId, createdAt: _omitCreatedAt, ...safePatch } = patch;
+        const updated = await pgDb
+          .update(contests)
+          .set(safePatch)
+          .where(eq(contests.id, numId))
+          .returning();
+        return updated[0] ? mapContest(updated[0]) : null;
+      } catch (err) {
+        throw wrapDbError('contests.update', err);
+      }
+    },
+
+    async incrementEnrolled(id: string): Promise<void> {
+      try {
+        const numId = parseSerialId(id);
+        if (numId === null) return;
+        await pgDb
+          .update(contests)
+          .set({ enrolledCount: sql`${contests.enrolledCount} + 1` })
+          .where(eq(contests.id, numId));
+      } catch (err) {
+        throw wrapDbError('contests.incrementEnrolled', err);
+      }
+    },
+
+    async delete(id: string): Promise<boolean> {
+      try {
+        const numId = parseSerialId(id);
+        if (numId === null) return false;
+        const deleted = await pgDb.delete(contests).where(eq(contests.id, numId)).returning({ id: contests.id });
+        return deleted.length > 0;
+      } catch (err) {
+        throw wrapDbError('contests.delete', err);
+      }
+    },
+  },
+
+  attempts: {
+    async create(data: Omit<IAttempt, '_id'>): Promise<IAttempt> {
+      try {
+        const inserted = await pgDb
+          .insert(attempts)
+          .values({
+            userId: data.userId,
+            userName: data.userName,
+            userInstitution: data.userInstitution || '',
+            mode: data.mode,
+            contestId: data.contestId || null,
+            contestTitle: data.contestTitle || null,
+            subject: data.subject,
+            questionIds: data.questionIds,
+            answers: data.answers,
+            score: data.score,
+            maxScore: data.maxScore,
+            accuracy: data.accuracy,
+            correctCount: data.correctCount,
+            wrongCount: data.wrongCount,
+            skippedCount: data.skippedCount,
+            timeTakenSec: data.timeTakenSec,
+            timeTakenMs: data.timeTakenMs ?? data.timeTakenSec * 1000,
+            level: data.level ?? 1,
+            batchNumber: data.batchNumber ?? 1,
+            qualifiedNextLevel: Boolean(data.qualifiedNextLevel),
+            status: data.status,
+            startedAt: data.startedAt,
+            submittedAt: data.submittedAt || null,
+          })
+          .returning();
+        return mapAttempt(inserted[0]);
+      } catch (err) {
+        throw wrapDbError('attempts.create', err);
+      }
+    },
+
+    async findById(id: string): Promise<IAttempt | null> {
+      try {
+        const numId = parseSerialId(id);
+        if (numId === null) return null;
+        const rows = await pgDb.select().from(attempts).where(eq(attempts.id, numId)).limit(1);
+        return rows[0] ? mapAttempt(rows[0]) : null;
+      } catch (err) {
+        throw wrapDbError('attempts.findById', err);
+      }
+    },
+
+    async update(id: string, patch: Partial<IAttempt>): Promise<IAttempt | null> {
+      try {
+        const numId = parseSerialId(id);
+        if (numId === null) return null;
+        const { _id: _omitId, ...safePatch } = patch;
+        const updated = await pgDb
+          .update(attempts)
+          .set(safePatch)
+          .where(eq(attempts.id, numId))
+          .returning();
+        return updated[0] ? mapAttempt(updated[0]) : null;
+      } catch (err) {
+        throw wrapDbError('attempts.update', err);
+      }
+    },
+
+    async findByUser(userId: string): Promise<IAttempt[]> {
+      try {
+        const rows = await pgDb
+          .select()
+          .from(attempts)
+          .where(and(eq(attempts.userId, userId), eq(attempts.status, 'submitted')))
+          .orderBy(desc(attempts.submittedAt));
+        return rows.map(mapAttempt);
+      } catch (err) {
+        throw wrapDbError('attempts.findByUser', err);
+      }
+    },
+
+    async findSubmittedByContest(contestId: string, level?: number): Promise<IAttempt[]> {
+      await ensureSeeded();
+      try {
+        const conditions = [eq(attempts.contestId, contestId), eq(attempts.status, 'submitted')];
+        if (typeof level === 'number') {
+          conditions.push(eq(attempts.level, level));
+        }
+        const rows = await pgDb
+          .select()
+          .from(attempts)
+          .where(and(...conditions))
+          .orderBy(desc(attempts.score), desc(attempts.correctCount), asc(attempts.timeTakenMs), asc(attempts.id));
+        return rows.map(mapAttempt);
+      } catch (err) {
+        throw wrapDbError('attempts.findSubmittedByContest', err);
+      }
+    },
+
+    async findPaidSubmittedByContest(contestId: string, level = 1): Promise<IAttempt[]> {
+      await ensureSeeded();
+      try {
+        const paidRows = await pgDb
+          .select({ userId: payments.userId })
+          .from(payments)
+          .where(and(eq(payments.contestId, contestId), eq(payments.status, 'paid')));
+        const paidUserIds = Array.from(new Set(paidRows.map((p) => p.userId)));
+        if (paidUserIds.length === 0) return [];
+
+        const rows = await pgDb
+          .select()
+          .from(attempts)
+          .where(
+            and(
+              eq(attempts.contestId, contestId),
+              eq(attempts.level, level),
+              eq(attempts.status, 'submitted'),
+              inArray(attempts.userId, paidUserIds)
+            )
+          )
+          .orderBy(asc(attempts.submittedAt), asc(attempts.id));
+        return rows.map(mapAttempt);
+      } catch (err) {
+        throw wrapDbError('attempts.findPaidSubmittedByContest', err);
+      }
+    },
+
+    async findAllPaidSubmitted(level = 1): Promise<IAttempt[]> {
+      await ensureSeeded();
+      try {
+        const paidRows = await pgDb
+          .select({ userId: payments.userId, contestId: payments.contestId })
+          .from(payments)
+          .where(eq(payments.status, 'paid'));
+        if (paidRows.length === 0) return [];
+        const paidPairSet = new Set(paidRows.map((p) => `${p.userId}:${p.contestId}`));
+
+        const rows = await pgDb
+          .select()
+          .from(attempts)
+          .where(and(eq(attempts.mode, 'scholarship'), eq(attempts.level, level), eq(attempts.status, 'submitted')))
+          .orderBy(asc(attempts.submittedAt), asc(attempts.id));
+        return rows
+          .filter((r) => r.contestId && paidPairSet.has(`${r.userId}:${r.contestId}`))
+          .map(mapAttempt);
+      } catch (err) {
+        throw wrapDbError('attempts.findAllPaidSubmitted', err);
+      }
+    },
+
+    async findAllSubmitted(): Promise<IAttempt[]> {
+      await ensureSeeded();
+      try {
+        const rows = await pgDb
+          .select()
+          .from(attempts)
+          .where(eq(attempts.status, 'submitted'))
+          .orderBy(desc(attempts.submittedAt));
+        return rows.map(mapAttempt);
+      } catch (err) {
+        throw wrapDbError('attempts.findAllSubmitted', err);
+      }
+    },
+
+    async findUserContestAttempt(userId: string, contestId: string, level?: number): Promise<IAttempt | null> {
+      try {
+        const conditions = [eq(attempts.userId, userId), eq(attempts.contestId, contestId)];
+        if (typeof level === 'number') {
+          conditions.push(eq(attempts.level, level));
+        }
+        const rows = await pgDb
+          .select()
+          .from(attempts)
+          .where(and(...conditions))
+          .orderBy(desc(attempts.level), desc(attempts.id))
+          .limit(1);
+        return rows[0] ? mapAttempt(rows[0]) : null;
+      } catch (err) {
+        throw wrapDbError('attempts.findUserContestAttempt', err);
+      }
+    },
+
+    async findUserContestAttempts(userId: string, contestId: string): Promise<IAttempt[]> {
+      try {
+        const rows = await pgDb
+          .select()
+          .from(attempts)
+          .where(and(eq(attempts.userId, userId), eq(attempts.contestId, contestId)))
+          .orderBy(asc(attempts.level), asc(attempts.id));
+        return rows.map(mapAttempt);
+      } catch (err) {
+        throw wrapDbError('attempts.findUserContestAttempts', err);
+      }
+    },
+
+    async count(): Promise<number> {
+      await ensureSeeded();
+      try {
+        const res = await pgDb
+          .select({ value: count() })
+          .from(attempts)
+          .where(eq(attempts.status, 'submitted'));
+        return Number(res[0]?.value ?? 0);
+      } catch (err) {
+        throw wrapDbError('attempts.count', err);
+      }
+    },
+  },
+
+  payments: {
+    async create(data: Omit<IPayment, '_id' | 'createdAt'>): Promise<IPayment> {
+      try {
+        const inserted = await pgDb
+          .insert(payments)
+          .values({
+            userId: data.userId,
+            userName: data.userName,
+            userEmail: data.userEmail,
+            contestId: data.contestId,
+            contestTitle: data.contestTitle,
+            orderId: data.orderId,
+            paymentId: data.paymentId || null,
+            signature: data.signature || null,
+            utrNumber: data.utrNumber || null,
+            payerUpiId: data.payerUpiId || null,
+            utrSubmittedAt: data.utrSubmittedAt || null,
+            approvedBy: data.approvedBy || null,
+            reviewNote: data.reviewNote || null,
+            amountInr: data.amountInr,
+            currency: data.currency,
+            method: data.method,
+            gateway: data.gateway,
+            status: data.status,
+            paidAt: data.paidAt || null,
+          })
+          .returning();
+        return mapPayment(inserted[0]);
+      } catch (err) {
+        throw wrapDbError('payments.create', err);
+      }
+    },
+
+    async findById(id: string): Promise<IPayment | null> {
+      try {
+        const numId = parseSerialId(id);
+        if (numId === null) return null;
+        const rows = await pgDb.select().from(payments).where(eq(payments.id, numId)).limit(1);
+        return rows[0] ? mapPayment(rows[0]) : null;
+      } catch (err) {
+        throw wrapDbError('payments.findById', err);
+      }
+    },
+
+    async findByOrderId(orderId: string): Promise<IPayment | null> {
+      try {
+        const rows = await pgDb.select().from(payments).where(eq(payments.orderId, orderId)).limit(1);
+        return rows[0] ? mapPayment(rows[0]) : null;
+      } catch (err) {
+        throw wrapDbError('payments.findByOrderId', err);
+      }
+    },
+
+    async findPaidRegistration(userId: string, contestId: string): Promise<IPayment | null> {
+      try {
+        const rows = await pgDb
+          .select()
+          .from(payments)
+          .where(
+            and(
+              eq(payments.userId, userId),
+              eq(payments.contestId, contestId),
+              eq(payments.status, 'paid')
+            )
+          )
+          .limit(1);
+        return rows[0] ? mapPayment(rows[0]) : null;
+      } catch (err) {
+        throw wrapDbError('payments.findPaidRegistration', err);
+      }
+    },
+
+    async findLatestByUserAndContest(userId: string, contestId: string): Promise<IPayment | null> {
+      try {
+        const rows = await pgDb
+          .select()
+          .from(payments)
+          .where(and(eq(payments.userId, userId), eq(payments.contestId, contestId)))
+          .orderBy(desc(payments.createdAt));
+        if (rows.length === 0) return null;
+        const paid = rows.find((r) => r.status === 'paid');
+        if (paid) return mapPayment(paid);
+        const pending = rows.find((r) => r.status === 'pending_approval');
+        if (pending) return mapPayment(pending);
+        const nonCreated = rows.find((r) => r.status !== 'created');
+        return mapPayment(nonCreated ?? rows[0]);
+      } catch (err) {
+        throw wrapDbError('payments.findLatestByUserAndContest', err);
+      }
+    },
+
+    async findActiveByUtr(utrNumber: string): Promise<IPayment | null> {
+      try {
+        const normalized = utrNumber.trim().toUpperCase();
+        const rows = await pgDb
+          .select()
+          .from(payments)
+          .where(
+            and(
+              eq(payments.utrNumber, normalized),
+              inArray(payments.status, ['pending_approval', 'paid'])
+            )
+          )
+          .limit(1);
+        return rows[0] ? mapPayment(rows[0]) : null;
+      } catch (err) {
+        throw wrapDbError('payments.findActiveByUtr', err);
+      }
+    },
+
+    async submitManualUtr(params: {
+      userId: string;
+      userName: string;
+      userEmail: string;
+      contestId: string;
+      contestTitle: string;
+      amountInr: number;
+      utrNumber: string;
+      payerUpiId?: string;
+    }): Promise<IPayment> {
+      try {
+        const nowIso = new Date().toISOString();
+        const normalizedUtr = params.utrNumber.trim().toUpperCase();
+        const orderId = `utr_${params.contestId}_${Date.now().toString(36)}_${crypto.randomBytes(2).toString('hex')}`;
+        const inserted = await pgDb
+          .insert(payments)
+          .values({
+            userId: params.userId,
+            userName: params.userName,
+            userEmail: params.userEmail,
+            contestId: params.contestId,
+            contestTitle: params.contestTitle,
+            orderId,
+            paymentId: normalizedUtr,
+            utrNumber: normalizedUtr,
+            payerUpiId: params.payerUpiId?.trim() || null,
+            utrSubmittedAt: nowIso,
+            reviewNote: null,
+            amountInr: params.amountInr,
+            currency: 'INR',
+            method: 'UPI / QR (UTR)',
+            gateway: 'manual_upi',
+            status: 'pending_approval',
+          })
+          .returning();
+        return mapPayment(inserted[0]);
+      } catch (err) {
+        throw wrapDbError('payments.submitManualUtr', err);
+      }
+    },
+
+    async approvePending(id: string, adminEmail: string, reviewNote?: string): Promise<IPayment | null> {
+      try {
+        const numId = parseSerialId(id);
+        if (numId === null) return null;
+        const paidAt = new Date().toISOString();
+        const updated = await pgDb
+          .update(payments)
+          .set({
+            status: 'paid',
+            paidAt,
+            approvedBy: adminEmail,
+            reviewNote: reviewNote?.trim() || 'Verified & approved by Admin',
+          })
+          .where(
+            and(
+              eq(payments.id, numId),
+              inArray(payments.status, ['pending_approval', 'created', 'rejected'])
+            )
+          )
+          .returning();
+        return updated[0] ? mapPayment(updated[0]) : null;
+      } catch (err) {
+        throw wrapDbError('payments.approvePending', err);
+      }
+    },
+
+    async rejectPending(id: string, adminEmail: string, reviewNote?: string): Promise<IPayment | null> {
+      try {
+        const numId = parseSerialId(id);
+        if (numId === null) return null;
+        const updated = await pgDb
+          .update(payments)
+          .set({
+            status: 'rejected',
+            approvedBy: adminEmail,
+            reviewNote: reviewNote?.trim() || 'UTR not matched in UPI statement. Please verify and resubmit.',
+          })
+          .where(
+            and(
+              eq(payments.id, numId),
+              inArray(payments.status, ['pending_approval', 'created'])
+            )
+          )
+          .returning();
+        return updated[0] ? mapPayment(updated[0]) : null;
+      } catch (err) {
+        throw wrapDbError('payments.rejectPending', err);
+      }
+    },
+
+    async findByUser(userId: string): Promise<IPayment[]> {
+      try {
+        const rows = await pgDb
+          .select()
+          .from(payments)
+          .where(eq(payments.userId, userId))
+          .orderBy(desc(payments.createdAt));
+        return rows.map(mapPayment);
+      } catch (err) {
+        throw wrapDbError('payments.findByUser', err);
+      }
+    },
+
+    async listAll(): Promise<IPayment[]> {
+      try {
+        const rows = await pgDb.select().from(payments).orderBy(desc(payments.createdAt));
+        return rows.map(mapPayment);
+      } catch (err) {
+        throw wrapDbError('payments.listAll', err);
+      }
+    },
+
+    async markPaid(
+      orderId: string,
+      paymentId: string,
+      signature: string,
+      method: string
+    ): Promise<IPayment | null> {
+      try {
+        const paidAt = new Date().toISOString();
+        const updated = await pgDb
+          .update(payments)
+          .set({ status: 'paid', paymentId, signature, method, paidAt })
+          .where(eq(payments.orderId, orderId))
+          .returning();
+        return updated[0] ? mapPayment(updated[0]) : null;
+      } catch (err) {
+        throw wrapDbError('payments.markPaid', err);
+      }
+    },
+  },
+
+  paymentSettings: {
+    async getOrCreate(): Promise<IPaymentSettings> {
+      try {
+        const [existing] = await pgDb.select().from(paymentSettings).limit(1);
+        if (existing) {
+          return {
+            upiId: existing.upiId,
+            payeeName: existing.payeeName,
+            bankName: existing.bankName || '',
+            accountHolder: existing.accountHolder || '',
+            accountNumber: existing.accountNumber || '',
+            ifscCode: existing.ifscCode || '',
+            instructions: existing.instructions,
+            updatedAt:
+              existing.updatedAt instanceof Date
+                ? existing.updatedAt.toISOString()
+                : String(existing.updatedAt),
+          };
+        }
+        const [inserted] = await pgDb
+          .insert(paymentSettings)
+          .values({
+            upiId: 'indianbest@upi',
+            payeeName: 'Indian Best Scholarship',
+            bankName: '',
+            accountHolder: '',
+            accountNumber: '',
+            ifscCode: '',
+            instructions:
+              'Scan QR or copy UPI ID, complete exact entry fee payment, and enter your 12-digit UTR number for Admin verification.',
+          })
+          .returning();
+        return {
+          upiId: inserted.upiId,
+          payeeName: inserted.payeeName,
+          bankName: inserted.bankName || '',
+          accountHolder: inserted.accountHolder || '',
+          accountNumber: inserted.accountNumber || '',
+          ifscCode: inserted.ifscCode || '',
+          instructions: inserted.instructions,
+          updatedAt:
+            inserted.updatedAt instanceof Date
+              ? inserted.updatedAt.toISOString()
+              : String(inserted.updatedAt),
+        };
+      } catch (err) {
+        throw wrapDbError('paymentSettings.getOrCreate', err);
+      }
+    },
+
+    async update(input: {
+      upiId: string;
+      payeeName: string;
+      bankName?: string;
+      accountHolder?: string;
+      accountNumber?: string;
+      ifscCode?: string;
+      instructions: string;
+    }): Promise<IPaymentSettings> {
+      try {
+        const current = await this.getOrCreate();
+        void current;
+        const [row] = await pgDb.select().from(paymentSettings).limit(1);
+        const [updated] = await pgDb
+          .update(paymentSettings)
+          .set({
+            upiId: input.upiId.trim(),
+            payeeName: input.payeeName.trim(),
+            bankName: (input.bankName ?? '').trim(),
+            accountHolder: (input.accountHolder ?? '').trim(),
+            accountNumber: (input.accountNumber ?? '').trim(),
+            ifscCode: (input.ifscCode ?? '').trim().toUpperCase(),
+            instructions: input.instructions.trim(),
+            updatedAt: new Date(),
+          })
+          .where(eq(paymentSettings.id, row.id))
+          .returning();
+        return {
+          upiId: updated.upiId,
+          payeeName: updated.payeeName,
+          bankName: updated.bankName || '',
+          accountHolder: updated.accountHolder || '',
+          accountNumber: updated.accountNumber || '',
+          ifscCode: updated.ifscCode || '',
+          instructions: updated.instructions,
+          updatedAt:
+            updated.updatedAt instanceof Date
+              ? updated.updatedAt.toISOString()
+              : String(updated.updatedAt),
+        };
+      } catch (err) {
+        throw wrapDbError('paymentSettings.update', err);
+      }
+    },
+  },
+
+  adminBootstrap: {
+    async get(): Promise<IAdminBootstrap | null> {
+      try {
+        const rows = await pgDb.select().from(adminBootstraps).limit(1);
+        return rows[0] ? mapAdminBootstrap(rows[0]) : null;
+      } catch (err) {
+        throw wrapDbError('adminBootstrap.get', err);
+      }
+    },
+
+    async createOnce(adminEmail: string, passcodeHash: string): Promise<IAdminBootstrap | null> {
+      try {
+        const existing = await pgDb.select().from(adminBootstraps).limit(1);
+        if (existing[0]) return null;
+        const inserted = await pgDb
+          .insert(adminBootstraps)
+          .values({
+            adminEmail,
+            passcodeHash,
+          })
+          .returning();
+        return mapAdminBootstrap(inserted[0]);
+      } catch (err) {
+        throw wrapDbError('adminBootstrap.createOnce', err);
+      }
+    },
+  },
+};

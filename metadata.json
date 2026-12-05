@@ -1,0 +1,6 @@
+{
+  "name": "MeritPulse",
+  "description": "Scholarship quiz contest and free practice platform with real-time leaderboards, performance analytics, payment gateway verification, and an admin question bank.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

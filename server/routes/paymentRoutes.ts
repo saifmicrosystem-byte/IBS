@@ -1,0 +1,296 @@
+import crypto from 'crypto';
+import { Router } from 'express';
+import { z } from 'zod';
+import { env } from '../config/env.js';
+import { db } from '../repositories/dataStore.js';
+import { AuthenticatedRequest, requireAuth, sanitizeInput } from '../middleware/auth.js';
+import {
+  createGatewayOrder,
+  generateSandboxPaymentSignature,
+  verifyGatewaySignature,
+  verifyWebhookSignature,
+} from '../services/paymentService.js';
+import { realtimeHub } from '../services/realtimeService.js';
+import { distributeReferralRewardsForPayment } from '../services/referralService.js';
+
+const router = Router();
+
+const createOrderSchema = z.object({
+  contestId: z.string().min(1),
+});
+
+const submitUtrSchema = z.object({
+  contestId: z.string().min(1),
+  utrNumber: z
+    .string()
+    .trim()
+    .min(8, 'Enter valid 8–36 character UTR / Transaction Reference')
+    .max(36, 'UTR number cannot exceed 36 characters')
+    .regex(/^[A-Za-z0-9-]+$/, 'UTR can only contain letters, digits, or hyphens'),
+  payerUpiId: z.string().trim().max(100).optional(),
+});
+
+const verifyPaymentSchema = z.object({
+  orderId: z.string().min(1),
+  paymentId: z.string().min(1),
+  signature: z.string().min(1),
+  method: z.string().trim().max(40).default('UPI / Card'),
+});
+
+router.get('/upi-config', async (_req, res) => {
+  try {
+    const settings = await db.paymentSettings.getOrCreate();
+    res.json({ settings });
+  } catch {
+    res.status(500).json({ error: 'Unable to load payment details' });
+  }
+});
+
+router.post('/submit-utr', requireAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const body = sanitizeInput(req.body);
+    const parsed = submitUtrSchema.safeParse(body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Valid contestId and UTR number required' });
+      return;
+    }
+
+    const contest = await db.contests.findById(parsed.data.contestId);
+    if (!contest) {
+      res.status(404).json({ error: 'Scholarship package not found' });
+      return;
+    }
+    if (contest.status === 'upcoming') {
+      res.status(400).json({ error: 'This scholarship package has not opened for entries yet' });
+      return;
+    }
+
+    const alreadyPaid = await db.payments.findPaidRegistration(req.user!.userId, contest._id);
+    if (alreadyPaid) {
+      res.json({
+        alreadyPaid: true,
+        payment: alreadyPaid,
+      });
+      return;
+    }
+
+    const latestForContest = await db.payments.findLatestByUserAndContest(req.user!.userId, contest._id);
+    if (latestForContest && latestForContest.status === 'pending_approval') {
+      res.status(409).json({
+        error: `UTR ${latestForContest.utrNumber} is already submitted and waiting for Admin approval.`,
+        payment: latestForContest,
+      });
+      return;
+    }
+
+    const normalizedUtr = parsed.data.utrNumber.trim().toUpperCase();
+    const existingUtr = await db.payments.findActiveByUtr(normalizedUtr);
+    if (existingUtr) {
+      res.status(409).json({
+        error: 'This UTR / Reference Number is already linked to another active or verified payment.',
+      });
+      return;
+    }
+
+    const user = await db.users.findById(req.user!.userId);
+    const payment = await db.payments.submitManualUtr({
+      userId: req.user!.userId,
+      userName: user?.name || req.user!.name,
+      userEmail: user?.email || req.user!.email,
+      contestId: contest._id,
+      contestTitle: contest.title,
+      amountInr: contest.entryFeeInr,
+      utrNumber: normalizedUtr,
+      payerUpiId: parsed.data.payerUpiId,
+    });
+
+    realtimeHub.broadcast('payment:updated', {
+      userId: req.user!.userId,
+      contestId: contest._id,
+      status: payment.status,
+      orderId: payment.orderId,
+    });
+
+    res.status(201).json({
+      alreadyPaid: false,
+      payment,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Unable to submit UTR' });
+  }
+});
+
+router.post('/create-order', requireAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const body = sanitizeInput(req.body);
+    const parsed = createOrderSchema.safeParse(body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Valid contestId is required' });
+      return;
+    }
+
+    const contest = await db.contests.findById(parsed.data.contestId);
+    if (!contest) {
+      res.status(404).json({ error: 'Scholarship contest not found' });
+      return;
+    }
+
+    const alreadyPaid = await db.payments.findPaidRegistration(req.user!.userId, contest._id);
+    if (alreadyPaid) {
+      res.json({
+        alreadyPaid: true,
+        payment: alreadyPaid,
+      });
+      return;
+    }
+
+    const user = await db.users.findById(req.user!.userId);
+    const receipt = `mp_${contest._id.slice(-6)}_${Date.now()}`;
+    const gatewayOrder = await createGatewayOrder(contest.entryFeeInr, receipt);
+
+    await db.payments.create({
+      userId: req.user!.userId,
+      userName: user?.name || req.user!.name,
+      userEmail: user?.email || req.user!.email,
+      contestId: contest._id,
+      contestTitle: contest.title,
+      orderId: gatewayOrder.orderId,
+      amountInr: contest.entryFeeInr,
+      currency: 'INR',
+      method: 'Pending',
+      gateway: gatewayOrder.gateway,
+      status: 'created',
+    });
+
+    res.status(201).json({
+      alreadyPaid: false,
+      orderId: gatewayOrder.orderId,
+      amountInr: contest.entryFeeInr,
+      amountPaise: gatewayOrder.amountPaise,
+      currency: 'INR',
+      gateway: gatewayOrder.gateway,
+      keyId: gatewayOrder.keyId,
+      contestTitle: contest.title,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Unable to initiate payment order' });
+  }
+});
+
+// Self-approval sandbox shortcut is disabled: participation requires Admin approval after UTR submission
+router.post('/sandbox-authorize', requireAuth, async (_req: AuthenticatedRequest, res) => {
+  res.status(403).json({
+    error: 'Direct payment bypass is disabled. Please pay via UPI QR and submit your UTR for Admin approval.',
+  });
+});
+
+router.post('/verify', requireAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const body = sanitizeInput(req.body);
+    const parsed = verifyPaymentSchema.safeParse(body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Incomplete payment verification payload' });
+      return;
+    }
+
+    const existing = await db.payments.findByOrderId(parsed.data.orderId);
+    if (!existing) {
+      res.status(404).json({ error: 'Payment order not found' });
+      return;
+    }
+    if (existing.userId !== req.user!.userId) {
+      res.status(403).json({ error: 'Forbidden' });
+      return;
+    }
+    if (existing.status === 'paid') {
+      res.json({ verified: true, payment: existing });
+      return;
+    }
+
+    const isValid = verifyGatewaySignature(
+      parsed.data.orderId,
+      parsed.data.paymentId,
+      parsed.data.signature
+    );
+
+    if (!isValid) {
+      res.status(400).json({ error: 'Cryptographic payment signature verification failed' });
+      return;
+    }
+
+    const updated = await db.payments.markPaid(
+      parsed.data.orderId,
+      parsed.data.paymentId,
+      parsed.data.signature,
+      parsed.data.method
+    );
+
+    await db.contests.incrementEnrolled(existing.contestId);
+    await distributeReferralRewardsForPayment({
+      userId: existing.userId,
+      contestId: existing.contestId,
+      contestTitle: existing.contestTitle,
+      orderId: existing.orderId,
+      amountInr: existing.amountInr,
+    }).catch((err) => {
+      console.warn('[Referral] Commission distribution failed on verify:', err);
+    });
+
+    realtimeHub.broadcast('contest:enrolled', {
+      contestId: existing.contestId,
+      contestTitle: existing.contestTitle,
+    });
+
+    res.json({ verified: true, payment: updated });
+  } catch {
+    res.status(500).json({ error: 'Payment verification error' });
+  }
+});
+
+router.post('/webhook', async (req, res) => {
+  try {
+    const sig = String(req.headers['x-razorpay-signature'] || '');
+    const rawBody = JSON.stringify(req.body);
+    if (!sig || !verifyWebhookSignature(rawBody, sig)) {
+      res.status(401).json({ error: 'Invalid webhook signature' });
+      return;
+    }
+
+    const event = sanitizeInput(req.body) as {
+      event?: string;
+      payload?: { payment?: { entity?: { id?: string; order_id?: string; method?: string } } };
+    };
+    const entity = event?.payload?.payment?.entity;
+    if (event?.event === 'payment.captured' && entity?.order_id && entity?.id) {
+      const existing = await db.payments.findByOrderId(entity.order_id);
+      if (existing && existing.status !== 'paid') {
+        await db.payments.markPaid(entity.order_id, entity.id, sig, entity.method || 'Gateway Webhook');
+        await db.contests.incrementEnrolled(existing.contestId);
+        await distributeReferralRewardsForPayment({
+          userId: existing.userId,
+          contestId: existing.contestId,
+          contestTitle: existing.contestTitle,
+          orderId: existing.orderId,
+          amountInr: existing.amountInr,
+        }).catch((err) => {
+          console.warn('[Referral] Commission distribution failed on webhook:', err);
+        });
+      }
+    }
+
+    res.json({ received: true });
+  } catch {
+    res.status(500).json({ error: 'Webhook processing error' });
+  }
+});
+
+router.get('/my-orders', requireAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const orders = await db.payments.findByUser(req.user!.userId);
+    res.json({ orders });
+  } catch {
+    res.status(500).json({ error: 'Failed to fetch payment receipts' });
+  }
+});
+
+export default router;
