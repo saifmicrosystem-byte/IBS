@@ -202,6 +202,7 @@ export default function App() {
             onChangeState={setSelectedState}
             onNavigate={setView}
             onSelectContest={(c) => void handleSelectContestDirect(c)}
+            onOpenAuth={() => setAuthModalOpen(true)}
             onOpenCameraCheck={() => setCameraModalOpen(true)}
             onAuthenticated={(authenticatedUser) => {
               setUser(authenticatedUser);

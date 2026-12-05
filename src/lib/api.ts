@@ -1,6 +1,7 @@
 import type { LangCode } from './i18n';
 import type {
   AdminReferralOverviewData,
+  AdminTransactionReportData,
   AnalyticsData,
   BatchLobbySnapshot,
   Contest,
@@ -291,6 +292,16 @@ export const api = {
         body: JSON.stringify(payload),
       });
     },
+    contestStatus(contestId: string) {
+      return request<{
+        isPaid: boolean;
+        paymentStatus: 'none' | 'pending_approval' | 'paid' | 'rejected';
+        latestPayment: PaymentRecord | null;
+        unusedPaidTickets: number;
+        paidCount: number;
+        attemptsCompletedCount: number;
+      }>(`/api/payments/contest-status/${contestId}`);
+    },
     myOrders() {
       return request<{ orders: PaymentRecord[] }>('/api/payments/my-orders');
     },
@@ -483,6 +494,26 @@ export const api = {
           method: 'POST',
           body: JSON.stringify({ adminNote }),
         }
+      );
+    },
+    transactionReport(params?: {
+      from?: string;
+      to?: string;
+      packageFee?: string;
+      status?: string;
+      includeFreeTest?: boolean;
+    }) {
+      const qs = new URLSearchParams();
+      if (params?.from) qs.set('from', params.from);
+      if (params?.to) qs.set('to', params.to);
+      if (params?.packageFee && params.packageFee !== 'all') qs.set('packageFee', params.packageFee);
+      if (params?.status) qs.set('status', params.status);
+      if (typeof params?.includeFreeTest === 'boolean') {
+        qs.set('includeFreeTest', String(params.includeFreeTest));
+      }
+      const query = qs.toString();
+      return adminRequest<AdminTransactionReportData>(
+        `/api/admin/reports/transactions${query ? `?${query}` : ''}`
       );
     },
   },

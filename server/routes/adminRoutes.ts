@@ -326,12 +326,6 @@ router.post('/payments/:id/approve', async (req: AuthenticatedRequest, res) => {
       return;
     }
 
-    const alreadyPaid = await db.payments.findPaidRegistration(existing.userId, existing.contestId);
-    if (alreadyPaid) {
-      res.status(409).json({ error: 'User already has an approved seat for this contest' });
-      return;
-    }
-
     const updated = await db.payments.approvePending(
       existing._id,
       req.user?.email || 'Admin',
@@ -625,6 +619,298 @@ router.post('/withdrawals/:id/reject', async (req: AuthenticatedRequest, res) =>
     res.status(409).json({
       error: err instanceof Error ? err.message : 'Failed to reject withdrawal',
     });
+  }
+});
+
+function formatIstParts(iso?: string): { dateIst: string; timeIst: string } {
+  const dt = iso ? new Date(iso) : new Date();
+  const safeDate = Number.isNaN(dt.getTime()) ? new Date() : dt;
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  }).formatToParts(safeDate);
+  const map: Record<string, string> = {};
+  for (const p of parts) {
+    if (p.type !== 'literal') map[p.type] = p.value;
+  }
+  const hour = map.hour === '24' ? '00' : map.hour || '00';
+  return {
+    dateIst: `${map.year}-${map.month}-${map.day}`,
+    timeIst: `${hour}:${map.minute || '00'}:${map.second || '00'}`,
+  };
+}
+
+router.get('/reports/transactions', async (req, res) => {
+  try {
+    const fromDate =
+      typeof req.query.from === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.from)
+        ? req.query.from
+        : '';
+    const toDate =
+      typeof req.query.to === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.to)
+        ? req.query.to
+        : '';
+    const packageFeeFilter =
+      typeof req.query.packageFee === 'string' && ['30', '50', '100'].includes(req.query.packageFee)
+        ? Number(req.query.packageFee)
+        : null;
+    const statusFilter =
+      typeof req.query.status === 'string' &&
+      ['paid', 'all', 'pending_approval', 'rejected'].includes(req.query.status)
+        ? req.query.status
+        : 'paid';
+    const includeFreeTest = req.query.includeFreeTest !== 'false';
+
+    const [allPayments, allContests] = await Promise.all([
+      db.payments.listAll(),
+      db.contests.findAll(),
+    ]);
+    const contestById = new Map(allContests.map((c) => [c._id, c]));
+
+    const enriched = allPayments.map((p) => {
+      const contest = contestById.get(p.contestId);
+      let packageFeeInr = contest?.entryFeeInr ?? p.amountInr;
+      if (!contest) {
+        if (/₹\s*(25|30)\b|Silver/i.test(p.contestTitle)) packageFeeInr = 30;
+        else if (/₹\s*50\b|Gold/i.test(p.contestTitle)) packageFeeInr = 50;
+        else if (/₹\s*100\b|Diamond/i.test(p.contestTitle)) packageFeeInr = 100;
+      } else if (packageFeeInr === 25) {
+        packageFeeInr = 30;
+      }
+
+      const isFreeTest = p.gateway === 'free_test' || p.amountInr === 0;
+      const effectiveIso =
+        p.status === 'paid'
+          ? p.paidAt || p.utrSubmittedAt || p.createdAt
+          : p.utrSubmittedAt || p.createdAt;
+      const { dateIst, timeIst } = formatIstParts(effectiveIso);
+
+      return {
+        id: p._id,
+        dateIst,
+        timeIst,
+        effectiveIso,
+        userId: p.userId,
+        userName: p.userName,
+        userEmail: p.userEmail,
+        contestId: p.contestId,
+        contestTitle: contest?.title || p.contestTitle,
+        packageFeeInr,
+        amountInr: p.amountInr,
+        isFreeTest,
+        utrNumber: p.utrNumber || '',
+        payerUpiId: p.payerUpiId || '',
+        method: p.method,
+        gateway: p.gateway,
+        status: p.status,
+        approvedBy: p.approvedBy || '',
+        orderId: p.orderId,
+      };
+    });
+
+    const filtered = enriched.filter((row) => {
+      if (statusFilter !== 'all' && row.status !== statusFilter) return false;
+      if (statusFilter === 'all' && row.status === 'created') return false;
+      if (!includeFreeTest && row.isFreeTest) return false;
+      if (packageFeeFilter !== null && row.packageFeeInr !== packageFeeFilter) return false;
+      if (fromDate && row.dateIst < fromDate) return false;
+      if (toDate && row.dateIst > toDate) return false;
+      return true;
+    });
+
+    type PkgStat = {
+      packageFeeInr: number;
+      label: string;
+      paidEntries: number;
+      freeTestEntries: number;
+      totalEntries: number;
+      uniqueUsers: number;
+      totalAmountInr: number;
+    };
+
+    const makePkgBuckets = () => ({
+      30: { users: new Set<string>(), paidEntries: 0, freeTestEntries: 0, totalAmountInr: 0 },
+      50: { users: new Set<string>(), paidEntries: 0, freeTestEntries: 0, totalAmountInr: 0 },
+      100: { users: new Set<string>(), paidEntries: 0, freeTestEntries: 0, totalAmountInr: 0 },
+      other: { users: new Set<string>(), paidEntries: 0, freeTestEntries: 0, totalAmountInr: 0 },
+    });
+
+    const overallBuckets = makePkgBuckets();
+    const overallUsers = new Set<string>();
+
+    const dailyMap = new Map<
+      string,
+      {
+        date: string;
+        pkg30Paid: number;
+        pkg30Free: number;
+        pkg30AmountInr: number;
+        pkg50Paid: number;
+        pkg50Free: number;
+        pkg50AmountInr: number;
+        pkg100Paid: number;
+        pkg100Free: number;
+        pkg100AmountInr: number;
+        otherPaid: number;
+        otherFree: number;
+        otherAmountInr: number;
+        totalPaidEntries: number;
+        totalFreeTestEntries: number;
+        totalJoined: number;
+        uniqueUsers: number;
+        totalAmountInr: number;
+        _userSet: Set<string>;
+      }
+    >();
+
+    for (const row of filtered) {
+      overallUsers.add(row.userId);
+      const bKey: 30 | 50 | 100 | 'other' =
+        row.packageFeeInr === 30 || row.packageFeeInr === 50 || row.packageFeeInr === 100
+          ? row.packageFeeInr
+          : 'other';
+
+      const ob = overallBuckets[bKey];
+      ob.users.add(row.userId);
+      if (row.isFreeTest) {
+        ob.freeTestEntries += 1;
+      } else {
+        ob.paidEntries += 1;
+      }
+      if (row.status === 'paid') {
+        ob.totalAmountInr += row.amountInr;
+      }
+
+      let day = dailyMap.get(row.dateIst);
+      if (!day) {
+        day = {
+          date: row.dateIst,
+          pkg30Paid: 0,
+          pkg30Free: 0,
+          pkg30AmountInr: 0,
+          pkg50Paid: 0,
+          pkg50Free: 0,
+          pkg50AmountInr: 0,
+          pkg100Paid: 0,
+          pkg100Free: 0,
+          pkg100AmountInr: 0,
+          otherPaid: 0,
+          otherFree: 0,
+          otherAmountInr: 0,
+          totalPaidEntries: 0,
+          totalFreeTestEntries: 0,
+          totalJoined: 0,
+          uniqueUsers: 0,
+          totalAmountInr: 0,
+          _userSet: new Set<string>(),
+        };
+        dailyMap.set(row.dateIst, day);
+      }
+
+      day._userSet.add(row.userId);
+      day.totalJoined += 1;
+      if (row.isFreeTest) {
+        day.totalFreeTestEntries += 1;
+      } else {
+        day.totalPaidEntries += 1;
+      }
+      const amt = row.status === 'paid' ? row.amountInr : 0;
+      day.totalAmountInr += amt;
+
+      if (bKey === 30) {
+        if (row.isFreeTest) day.pkg30Free += 1;
+        else day.pkg30Paid += 1;
+        day.pkg30AmountInr += amt;
+      } else if (bKey === 50) {
+        if (row.isFreeTest) day.pkg50Free += 1;
+        else day.pkg50Paid += 1;
+        day.pkg50AmountInr += amt;
+      } else if (bKey === 100) {
+        if (row.isFreeTest) day.pkg100Free += 1;
+        else day.pkg100Paid += 1;
+        day.pkg100AmountInr += amt;
+      } else {
+        if (row.isFreeTest) day.otherFree += 1;
+        else day.otherPaid += 1;
+        day.otherAmountInr += amt;
+      }
+    }
+
+    const summaryByPackage: PkgStat[] = [
+      {
+        packageFeeInr: 30,
+        label: '₹30 Silver Package',
+        paidEntries: overallBuckets[30].paidEntries,
+        freeTestEntries: overallBuckets[30].freeTestEntries,
+        totalEntries: overallBuckets[30].paidEntries + overallBuckets[30].freeTestEntries,
+        uniqueUsers: overallBuckets[30].users.size,
+        totalAmountInr: overallBuckets[30].totalAmountInr,
+      },
+      {
+        packageFeeInr: 50,
+        label: '₹50 Gold Package',
+        paidEntries: overallBuckets[50].paidEntries,
+        freeTestEntries: overallBuckets[50].freeTestEntries,
+        totalEntries: overallBuckets[50].paidEntries + overallBuckets[50].freeTestEntries,
+        uniqueUsers: overallBuckets[50].users.size,
+        totalAmountInr: overallBuckets[50].totalAmountInr,
+      },
+      {
+        packageFeeInr: 100,
+        label: '₹100 Diamond Package',
+        paidEntries: overallBuckets[100].paidEntries,
+        freeTestEntries: overallBuckets[100].freeTestEntries,
+        totalEntries: overallBuckets[100].paidEntries + overallBuckets[100].freeTestEntries,
+        uniqueUsers: overallBuckets[100].users.size,
+        totalAmountInr: overallBuckets[100].totalAmountInr,
+      },
+    ];
+
+    const dailyRows = Array.from(dailyMap.values())
+      .map(({ _userSet, ...rest }) => ({
+        ...rest,
+        uniqueUsers: _userSet.size,
+      }))
+      .sort((a, b) => b.date.localeCompare(a.date));
+
+    const sortedTransactions = [...filtered].sort((a, b) => {
+      if (b.dateIst !== a.dateIst) return b.dateIst.localeCompare(a.dateIst);
+      if (b.timeIst !== a.timeIst) return b.timeIst.localeCompare(a.timeIst);
+      return Number(b.id) - Number(a.id);
+    });
+
+    const totals = {
+      totalTransactions: sortedTransactions.length,
+      totalPaidEntries: sortedTransactions.filter((t) => !t.isFreeTest).length,
+      totalFreeTestEntries: sortedTransactions.filter((t) => t.isFreeTest).length,
+      totalUniqueUsers: overallUsers.size,
+      totalRevenueInr: sortedTransactions.reduce(
+        (sum, t) => sum + (t.status === 'paid' ? t.amountInr : 0),
+        0
+      ),
+    };
+
+    res.json({
+      filters: {
+        from: fromDate || null,
+        to: toDate || null,
+        packageFee: packageFeeFilter,
+        status: statusFilter,
+        includeFreeTest,
+      },
+      totals,
+      summaryByPackage,
+      dailyRows,
+      transactions: sortedTransactions,
+    });
+  } catch {
+    res.status(500).json({ error: 'Failed to generate daily transaction report' });
   }
 });
 

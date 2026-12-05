@@ -48,10 +48,10 @@ router.post('/:contestId/join', requireAuth, async (req: AuthenticatedRequest, r
       return;
     }
 
-    const approvedPayment = await db.payments.findPaidRegistration(req.user!.userId, contest._id);
-    if (!approvedPayment) {
+    const entryState = await db.payments.getUserContestEntryState(req.user!.userId, contest._id);
+    if (!entryState.canEnterExam) {
       res.status(403).json({
-        error: 'Payment must be verified & approved by Admin before you can enter this scholarship exam.',
+        error: 'Complete payment & Admin verification before entering this scholarship exam.',
       });
       return;
     }
@@ -72,10 +72,10 @@ router.post('/:contestId/instant-start', requireAuth, async (req: AuthenticatedR
       return;
     }
 
-    const approvedPayment = await db.payments.findPaidRegistration(req.user!.userId, contest._id);
-    if (!approvedPayment) {
+    const entryState = await db.payments.getUserContestEntryState(req.user!.userId, contest._id);
+    if (!entryState.canEnterExam) {
       res.status(403).json({
-        error: 'Payment must be verified & approved by Admin before you can enter this scholarship exam.',
+        error: 'Complete payment & Admin verification before entering this scholarship exam.',
       });
       return;
     }

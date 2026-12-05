@@ -663,7 +663,7 @@ export async function seedInitialData(): Promise<void> {
     const allQuestions = await db.questions.find({});
     const allIds = allQuestions.map((q) => q._id);
 
-    // Sync the 3 official IBS packages (₹25, ₹50, ₹100) to 5 Questions + 100-User Batch Top-10 Next-Level rule
+    // Sync the 3 official IBS packages (₹30, ₹50, ₹100) to 5 Questions + 100-User Batch Top-10 Next-Level rule
     const existingContests = await db.contests.findAll();
     const matrixSyncs: Array<{
       matchTitle?: string;
@@ -688,14 +688,14 @@ export async function seedInitialData(): Promise<void> {
     }> = [
       {
         matchTitle: 'Algorithms & Systems Engineering Open',
-        matchFees: [25, 99],
+        matchFees: [25, 30, 99],
         offset: 0,
         patch: {
-          title: 'IBS Silver Scholarship — ₹25 Package',
+          title: 'IBS Silver Scholarship — ₹30 Package',
           subtitle: '5 Questions · 100 Paid Users Batch · Top 10 Fastest & Accurate Advance to Next Level.',
           subject: 'All Subjects',
-          entryFeeInr: 25,
-          prizePoolInr: 250000,
+          entryFeeInr: 30,
+          prizePoolInr: 300000,
           durationMinutes: 3,
           questionCount: 5,
           roundsCount: 1,
@@ -705,10 +705,10 @@ export async function seedInitialData(): Promise<void> {
           status: 'live',
           questionIds: buildFiftyMatrixIds(allIds, 0),
           prizeBreakdown: [
-            { rankRange: 'Rank 1', label: 'Silver Gold Award', amountInr: 100000 },
-            { rankRange: 'Rank 2', label: 'Merit Runner-Up', amountInr: 60000 },
-            { rankRange: 'Rank 3', label: 'Bronze Merit Award', amountInr: 40000 },
-            { rankRange: 'Rank 4–10', label: 'Top-10 Next Level Grant', amountInr: 50000 },
+            { rankRange: 'Rank 1', label: 'Silver Gold Award', amountInr: 120000 },
+            { rankRange: 'Rank 2', label: 'Merit Runner-Up', amountInr: 70000 },
+            { rankRange: 'Rank 3', label: 'Bronze Merit Award', amountInr: 50000 },
+            { rankRange: 'Rank 4–10', label: 'Top-10 Next Level Grant', amountInr: 60000 },
           ],
         },
       },
@@ -811,11 +811,11 @@ export async function seedInitialData(): Promise<void> {
   });
 
   await db.contests.create({
-    title: 'IBS Silver Scholarship — ₹25 Package',
+    title: 'IBS Silver Scholarship — ₹30 Package',
     subtitle: '5 Questions · 100 Paid Users Batch · Top 10 Fastest & Accurate Advance to Next Level.',
     subject: 'All Subjects',
-    entryFeeInr: 25,
-    prizePoolInr: 250000,
+    entryFeeInr: 30,
+    prizePoolInr: 300000,
     durationMinutes: 3,
     questionIds: buildFiftyMatrixIds(allIds, 0),
     questionCount: 5,
@@ -829,10 +829,10 @@ export async function seedInitialData(): Promise<void> {
     endsAt: new Date(now + 10 * oneDay).toISOString(),
     status: 'live',
     prizeBreakdown: [
-      { rankRange: 'Rank 1', label: 'Silver Gold Award', amountInr: 100000 },
-      { rankRange: 'Rank 2', label: 'Merit Runner-Up', amountInr: 60000 },
-      { rankRange: 'Rank 3', label: 'Bronze Merit Award', amountInr: 40000 },
-      { rankRange: 'Rank 4–10', label: 'Top-10 Next Level Grant', amountInr: 50000 },
+      { rankRange: 'Rank 1', label: 'Silver Gold Award', amountInr: 120000 },
+      { rankRange: 'Rank 2', label: 'Merit Runner-Up', amountInr: 70000 },
+      { rankRange: 'Rank 3', label: 'Bronze Merit Award', amountInr: 50000 },
+      { rankRange: 'Rank 4–10', label: 'Top-10 Next Level Grant', amountInr: 60000 },
     ],
   });
 

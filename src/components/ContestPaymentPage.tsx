@@ -54,6 +54,11 @@ export function ContestPaymentPage({
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
   const [localPayment, setLocalPayment] = useState<PaymentRecord | null>(null);
+  const [serverStatus, setServerStatus] = useState<{
+    isPaid: boolean;
+    paymentStatus: 'none' | 'pending_approval' | 'paid' | 'rejected';
+    attemptsCompletedCount: number;
+  } | null>(null);
 
   const tier = getTierFromFee(contest.entryFeeInr);
 
@@ -65,16 +70,16 @@ export function ContestPaymentPage({
       }
       setFreeTestEnabled(Boolean(cfg.freeTestEnabled));
       if (user) {
-        const ordersRes = await api.payments.myOrders();
-        const forContest = ordersRes.orders.filter((o) => o.contestId === contest._id);
-        const preferred =
-          forContest.find((o) => o.status === 'paid') ||
-          forContest.find((o) => o.status === 'pending_approval') ||
-          forContest.find((o) => o.status !== 'created') ||
-          null;
-        setLocalPayment(preferred);
+        const statusRes = await api.payments.contestStatus(contest._id);
+        setLocalPayment(statusRes.latestPayment);
+        setServerStatus({
+          isPaid: statusRes.isPaid,
+          paymentStatus: statusRes.paymentStatus,
+          attemptsCompletedCount: statusRes.attemptsCompletedCount,
+        });
       } else {
         setLocalPayment(null);
+        setServerStatus(null);
       }
     } catch {
       // ignore transient fetch errors
@@ -190,13 +195,14 @@ export function ContestPaymentPage({
     }
   }
 
-  const effectiveStatus = localPayment?.status || contest.latestPayment?.status || contest.paymentStatus || 'none';
+  const effectiveStatus = serverStatus?.paymentStatus || localPayment?.status || contest.paymentStatus || 'none';
   const effectiveUtr = localPayment?.utrNumber || contest.latestPayment?.utrNumber;
   const effectiveOrderId = localPayment?.orderId || contest.latestPayment?.orderId;
   const effectiveReviewNote = localPayment?.reviewNote || contest.latestPayment?.reviewNote;
   const effectiveSubmittedAt = localPayment?.utrSubmittedAt || contest.latestPayment?.utrSubmittedAt;
+  const completedAttempts = serverStatus?.attemptsCompletedCount ?? contest.attemptsCount ?? 0;
 
-  const isApproved = contest.isPaid || effectiveStatus === 'paid';
+  const isApproved = serverStatus ? serverStatus.isPaid : Boolean(contest.isPaid || effectiveStatus === 'paid');
   const isPending = !isApproved && effectiveStatus === 'pending_approval';
   const isRejected = !isApproved && effectiveStatus === 'rejected';
 
@@ -551,9 +557,20 @@ export function ContestPaymentPage({
               )}
 
               <form onSubmit={handleSubmitUtr} className="space-y-4">
+                {completedAttempts > 0 && (
+                  <div className="p-3 rounded-xl bg-[#3d6bff]/20 border border-[#7dd3fc]/50 text-xs text-[#dbeafe] flex items-center justify-between gap-2">
+                    <span>
+                      Completed Entries: <strong className="text-[#ffd45a] tabular-nums">{completedAttempts}</strong>
+                    </span>
+                    <span className="font-semibold text-[#86efac]">
+                      Pay again to unlock your next entry &amp; earn upline rewards!
+                    </span>
+                  </div>
+                )}
+
                 <div className="space-y-1">
                   <h2 className="stage-heading font-display text-lg sm:text-xl font-black text-white">
-                    Enter UTR / Reference Number
+                    {completedAttempts > 0 ? 'Pay Again · Enter New UTR Number' : 'Enter UTR / Reference Number'}
                   </h2>
                   <p className="text-xs text-[#cbd5ff]">
                     Step 1: Pay ₹{contest.entryFeeInr} using the QR code or copied UPI ID. Step 2: Enter the 12-digit UTR / Ref Number below for Admin verification.

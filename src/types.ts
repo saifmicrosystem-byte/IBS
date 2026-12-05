@@ -74,6 +74,9 @@ export interface Contest {
     paidAt?: string;
   } | null;
   hasSubmitted?: boolean;
+  attemptsCount?: number;
+  paidCount?: number;
+  unusedTickets?: number;
   userScore?: number | null;
   userLevel?: number;
   userQualifiedNextLevel?: boolean;
@@ -426,6 +429,77 @@ export interface AdminReferralOverviewData {
     totalEarnedInr: number;
   }>;
   ledger: ReferralLedgerEntry[];
+}
+
+export interface AdminTransactionReportRow {
+  id: string;
+  dateIst: string;
+  timeIst: string;
+  effectiveIso: string;
+  userId: string;
+  userName: string;
+  userEmail: string;
+  contestId: string;
+  contestTitle: string;
+  packageFeeInr: number;
+  amountInr: number;
+  isFreeTest: boolean;
+  utrNumber: string;
+  payerUpiId: string;
+  method: string;
+  gateway: string;
+  status: string;
+  approvedBy: string;
+  orderId: string;
+}
+
+export interface AdminDailyReportBucket {
+  date: string;
+  pkg30Paid: number;
+  pkg30Free: number;
+  pkg30AmountInr: number;
+  pkg50Paid: number;
+  pkg50Free: number;
+  pkg50AmountInr: number;
+  pkg100Paid: number;
+  pkg100Free: number;
+  pkg100AmountInr: number;
+  otherPaid: number;
+  otherFree: number;
+  otherAmountInr: number;
+  totalPaidEntries: number;
+  totalFreeTestEntries: number;
+  totalJoined: number;
+  uniqueUsers: number;
+  totalAmountInr: number;
+}
+
+export interface AdminTransactionReportData {
+  filters: {
+    from: string | null;
+    to: string | null;
+    packageFee: number | null;
+    status: string;
+    includeFreeTest: boolean;
+  };
+  totals: {
+    totalTransactions: number;
+    totalPaidEntries: number;
+    totalFreeTestEntries: number;
+    totalUniqueUsers: number;
+    totalRevenueInr: number;
+  };
+  summaryByPackage: Array<{
+    packageFeeInr: number;
+    label: string;
+    paidEntries: number;
+    freeTestEntries: number;
+    totalEntries: number;
+    uniqueUsers: number;
+    totalAmountInr: number;
+  }>;
+  dailyRows: AdminDailyReportBucket[];
+  transactions: AdminTransactionReportRow[];
 }
 
 export type AppView = 'overview' | 'practice' | 'payment' | 'exam' | 'leaderboard' | 'rewards' | 'analytics';

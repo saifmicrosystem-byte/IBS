@@ -259,17 +259,18 @@ router.post('/exams/:contestId/start', requireAuth, async (req: AuthenticatedReq
       return;
     }
 
-    const approvedPayment = await db.payments.findPaidRegistration(req.user!.userId, contest._id);
-    if (!approvedPayment) {
+    const actorUserId = req.user!.userId;
+    let entryState = await db.payments.getUserContestEntryState(actorUserId, contest._id);
+    if (!entryState.canEnterExam) {
       res.status(403).json({
-        error: 'Your payment is not approved yet. Submit your UTR and wait for Admin verification to participate.',
+        error: 'Your payment is not approved yet or your previous entry is finished. Complete a new payment to participate again.',
       });
       return;
     }
 
-    const actorUserId = req.user!.userId;
     const userAttempts = await db.attempts.findUserContestAttempts(actorUserId, contest._id);
-    const inProgressAttempt = userAttempts.find((a) => a.status === 'in_progress') ?? null;
+    const inProgressAttempt = entryState.inProgressAttempt;
+    const submittedAttempts = userAttempts.filter((a) => a.status === 'submitted');
 
     let targetLevel = 1;
     let questions: Awaited<ReturnType<typeof db.questions.findByIds>> = [];
@@ -284,31 +285,21 @@ router.post('/exams/:contestId/start', requireAuth, async (req: AuthenticatedReq
         .filter((q): q is NonNullable<typeof q> => Boolean(q));
       questionIds = questions.map((q) => q._id);
     } else {
-      const submittedAttempts = userAttempts.filter((a) => a.status === 'submitted');
-      const latestSubmitted = submittedAttempts[submittedAttempts.length - 1] ?? null;
-
+      const latestSubmitted = entryState.latestSubmittedAttempt;
       if (latestSubmitted) {
-        const latestLevel = latestSubmitted.level ?? 1;
-        const levelAttempts = await reconcileContestBatchesAndQualifiers(contest._id, latestLevel);
-        const refreshedLatest = levelAttempts.find((a) => a._id === latestSubmitted._id) ?? latestSubmitted;
+        await reconcileContestBatchesAndQualifiers(contest._id, latestSubmitted.level ?? 1);
+        entryState = await db.payments.getUserContestEntryState(actorUserId, contest._id);
+      }
 
-        if (refreshedLatest.qualifiedNextLevel) {
-          targetLevel = latestLevel + 1;
-        } else {
-          const batchSliceCount = levelAttempts.filter(
-            (a) => (a.batchNumber ?? 1) === (refreshedLatest.batchNumber ?? 1)
-          ).length;
-          if (batchSliceCount < LEADERBOARD_BATCH_SIZE) {
-            res.status(409).json({
-              error: `You completed Level ${latestLevel}. Your Batch #${refreshedLatest.batchNumber ?? 1} has ${batchSliceCount}/${LEADERBOARD_BATCH_SIZE} paid users — Next Level Top 10 will unlock once 100 paid users finish.`,
-            });
-          } else {
-            res.status(409).json({
-              error: `You finished Level ${latestLevel} in Batch #${refreshedLatest.batchNumber ?? 1}. Only the Top 10 fastest accurate scholars advance to the Next Level.`,
-            });
-          }
-          return;
-        }
+      if (entryState.hasNextLevelUnlock) {
+        targetLevel = entryState.nextLevelToUnlock;
+      } else if (entryState.unusedPaidTickets > 0) {
+        targetLevel = 1;
+      } else {
+        res.status(403).json({
+          error: 'No active paid entry remaining. Complete a new payment to enter this contest again.',
+        });
+        return;
       }
 
       const targetCount = Math.max(1, Math.min(50, contest.questionCount || 5));
@@ -437,8 +428,13 @@ router.post('/exams/:attemptId/submit', requireAuth, async (req: AuthenticatedRe
 
     const contest = attempt.contestId ? await db.contests.findById(attempt.contestId) : null;
     if (contest) {
-      const approvedPayment = await db.payments.findPaidRegistration(actorUserId, contest._id);
-      if (!approvedPayment) {
+      const entryState = await db.payments.getUserContestEntryState(actorUserId, contest._id);
+      const attemptLevelCheck = attempt.level ?? 1;
+      const hasSubmitRight =
+        attemptLevelCheck === 1
+          ? entryState.paidCount > entryState.submittedLevel1Count
+          : entryState.paidCount > 0;
+      if (!hasSubmitRight) {
         res.status(403).json({
           error: 'Verified paid entry is required to record this scholarship exam.',
         });

@@ -808,7 +808,7 @@ export const db = {
           .select()
           .from(payments)
           .where(and(eq(payments.userId, userId), eq(payments.contestId, contestId)))
-          .orderBy(desc(payments.createdAt));
+          .orderBy(desc(payments.id));
         if (rows.length === 0) return null;
         const paid = rows.find((r) => r.status === 'paid');
         if (paid) return mapPayment(paid);
@@ -818,6 +818,104 @@ export const db = {
         return mapPayment(nonCreated ?? rows[0]);
       } catch (err) {
         throw wrapDbError('payments.findLatestByUserAndContest', err);
+      }
+    },
+
+    async getUserContestEntryState(userId: string, contestId: string): Promise<{
+      paidCount: number;
+      submittedLevel1Count: number;
+      unusedPaidTickets: number;
+      inProgressAttempt: IAttempt | null;
+      hasNextLevelUnlock: boolean;
+      nextLevelToUnlock: number;
+      canEnterExam: boolean;
+      paymentStatus: 'none' | 'pending_approval' | 'paid' | 'rejected';
+      activePaidPayment: IPayment | null;
+      latestPayment: IPayment | null;
+      attemptsCompletedCount: number;
+      latestSubmittedAttempt: IAttempt | null;
+    }> {
+      try {
+        const [payRows, attemptRows] = await Promise.all([
+          pgDb
+            .select()
+            .from(payments)
+            .where(and(eq(payments.userId, userId), eq(payments.contestId, contestId)))
+            .orderBy(desc(payments.id)),
+          pgDb
+            .select()
+            .from(attempts)
+            .where(and(eq(attempts.userId, userId), eq(attempts.contestId, contestId)))
+            .orderBy(asc(attempts.id)),
+        ]);
+
+        const mappedPayments = payRows.map(mapPayment);
+        const mappedAttempts = attemptRows.map(mapAttempt);
+
+        const paidPayments = mappedPayments.filter((p) => p.status === 'paid');
+        const submittedAttempts = mappedAttempts.filter((a) => a.status === 'submitted');
+        const submittedLevel1Count = submittedAttempts.filter((a) => (a.level ?? 1) === 1).length;
+        const inProgressAttempt = mappedAttempts.find((a) => a.status === 'in_progress') ?? null;
+
+        const maxSubmittedLevel = submittedAttempts.reduce((m, a) => Math.max(m, a.level ?? 1), 1);
+        let hasNextLevelUnlock = false;
+        let nextLevelToUnlock = 1;
+        for (let lvl = maxSubmittedLevel; lvl >= 1; lvl--) {
+          const earnedNext = submittedAttempts.filter(
+            (a) => (a.level ?? 1) === lvl && Boolean(a.qualifiedNextLevel)
+          ).length;
+          const usedNext = submittedAttempts.filter((a) => (a.level ?? 1) === lvl + 1).length;
+          if (earnedNext > usedNext) {
+            hasNextLevelUnlock = true;
+            nextLevelToUnlock = lvl + 1;
+            break;
+          }
+        }
+
+        const paidCount = paidPayments.length;
+        const unusedPaidTickets = Math.max(0, paidCount - submittedLevel1Count);
+        const canEnterExam = unusedPaidTickets > 0 || Boolean(inProgressAttempt) || hasNextLevelUnlock;
+        const activePaidPayment = paidPayments[0] ?? null;
+
+        let paymentStatus: 'none' | 'pending_approval' | 'paid' | 'rejected' = 'none';
+        let latestPayment: IPayment | null = null;
+
+        if (canEnterExam) {
+          paymentStatus = 'paid';
+          latestPayment = activePaidPayment;
+        } else {
+          const lastPaidId = activePaidPayment ? Number(activePaidPayment._id) : 0;
+          const newerPayments = mappedPayments.filter((p) => Number(p._id) > lastPaidId);
+          const pending = newerPayments.find((p) => p.status === 'pending_approval') ?? null;
+          const rejected = newerPayments.find((p) => p.status === 'rejected') ?? null;
+          if (pending) {
+            paymentStatus = 'pending_approval';
+            latestPayment = pending;
+          } else if (rejected) {
+            paymentStatus = 'rejected';
+            latestPayment = rejected;
+          }
+        }
+
+        const latestSubmittedAttempt =
+          submittedAttempts.length > 0 ? submittedAttempts[submittedAttempts.length - 1] : null;
+
+        return {
+          paidCount,
+          submittedLevel1Count,
+          unusedPaidTickets,
+          inProgressAttempt,
+          hasNextLevelUnlock,
+          nextLevelToUnlock,
+          canEnterExam,
+          paymentStatus,
+          activePaidPayment,
+          latestPayment,
+          attemptsCompletedCount: submittedAttempts.length,
+          latestSubmittedAttempt,
+        };
+      } catch (err) {
+        throw wrapDbError('payments.getUserContestEntryState', err);
       }
     },
 

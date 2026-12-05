@@ -1023,6 +1023,16 @@ export function ScholarshipContests({
             )}
             <button
               type="button"
+              onClick={() => {
+                setExamResult(null);
+                onRequirePayment(contest);
+              }}
+              className="w-full min-h-[48px] py-3 rounded-full bg-gradient-to-b from-[#22c55e] to-[#15803d] border border-[#86efac] text-white text-sm font-black shadow-[0_0_16px_rgba(34,197,94,0.4)] hover:brightness-105"
+            >
+              🔁 Pay ₹{contest.entryFeeInr} &amp; Play Again (New Entry) →
+            </button>
+            <button
+              type="button"
               onClick={() => onViewLeaderboard(resultContestId)}
               className="stage-btn-gold w-full min-h-[48px] py-3 text-sm"
             >
@@ -1048,7 +1058,7 @@ export function ScholarshipContests({
   const feeColor =
     tier === 't10' ? 'text-[#34d399]' : tier === 't20' ? 'text-[#e879f9]' : 'text-[#fb7185]';
   const tierLabel =
-    contest.entryFeeInr <= 25
+    contest.entryFeeInr <= 30
       ? 'Silver Package'
       : contest.entryFeeInr <= 50
       ? 'Gold Package'
@@ -1201,6 +1211,8 @@ export function ScholarshipContests({
                       : contest.paymentStatus === 'rejected'
                       ? contest.latestPayment?.reviewNote ||
                         'Your previous UTR could not be verified. Open the payment page to submit a valid UTR.'
+                      : (contest.attemptsCount ?? 0) > 0
+                      ? `You completed ${contest.attemptsCount} exam ${contest.attemptsCount === 1 ? 'entry' : 'entries'} (Last Score: ${contest.userScore ?? 0} Marks). Complete a fresh ₹${contest.entryFeeInr} payment to enter again!`
                       : `Complete ₹${contest.entryFeeInr} payment via UPI QR and submit your UTR number for Admin verification before participating.`}
                   </p>
                 </div>

@@ -10,7 +10,7 @@ import {
   type RankRewardTierRecord,
 } from '../../src/db/schema.ts';
 
-export const DEFAULT_LEVEL_PERCENTS = [10, 5, 3, 2, 1];
+export const DEFAULT_LEVEL_PERCENTS = [5, 7, 10];
 
 export const DEFAULT_RANK_TIERS: RankRewardTierRecord[] = [
   {
@@ -127,7 +127,7 @@ export async function getOrCreateReferralSettings() {
     .insert(referralSettings)
     .values({
       enabled: true,
-      maxLevels: 5,
+      maxLevels: 3,
       levelPercents: DEFAULT_LEVEL_PERCENTS,
       rankRewardsEnabled: true,
       rankTiers: DEFAULT_RANK_TIERS,

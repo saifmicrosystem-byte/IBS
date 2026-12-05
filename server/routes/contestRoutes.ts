@@ -23,6 +23,9 @@ router.get('/', optionalAuth, async (req: AuthenticatedRequest, res) => {
         let userScore: number | null = null;
         let userLevel = 1;
         let userQualifiedNextLevel = false;
+        let attemptsCount = 0;
+        let paidCount = 0;
+        let unusedTickets = 0;
 
         const paidLevel1 = await reconcileContestBatchesAndQualifiers(contest._id, 1);
         const totalPaidParticipants = paidLevel1.length;
@@ -35,42 +38,38 @@ router.get('/', optionalAuth, async (req: AuthenticatedRequest, res) => {
             : totalPaidParticipants % LEADERBOARD_BATCH_SIZE;
 
         if (userId) {
-          const [userAttempts, latestPay] = await Promise.all([
-            db.attempts.findUserContestAttempts(userId, contest._id),
-            db.payments.findLatestByUserAndContest(userId, contest._id),
-          ]);
-          if (latestPay) {
+          const entryState = await db.payments.getUserContestEntryState(userId, contest._id);
+          isPaid = entryState.canEnterExam;
+          paymentStatus = entryState.paymentStatus;
+          attemptsCount = entryState.attemptsCompletedCount;
+          paidCount = entryState.paidCount;
+          unusedTickets = entryState.unusedPaidTickets;
+          userQualifiedNextLevel = entryState.hasNextLevelUnlock;
+
+          if (entryState.latestPayment) {
+            const lp = entryState.latestPayment;
             latestPayment = {
-              _id: latestPay._id,
-              orderId: latestPay.orderId,
-              utrNumber: latestPay.utrNumber,
-              payerUpiId: latestPay.payerUpiId,
-              status: latestPay.status,
-              reviewNote: latestPay.reviewNote,
-              amountInr: latestPay.amountInr,
-              createdAt: latestPay.createdAt,
-              utrSubmittedAt: latestPay.utrSubmittedAt,
-              paidAt: latestPay.paidAt,
+              _id: lp._id,
+              orderId: lp.orderId,
+              utrNumber: lp.utrNumber,
+              payerUpiId: lp.payerUpiId,
+              status: lp.status,
+              reviewNote: lp.reviewNote,
+              amountInr: lp.amountInr,
+              createdAt: lp.createdAt,
+              utrSubmittedAt: lp.utrSubmittedAt,
+              paidAt: lp.paidAt,
             };
-            if (latestPay.status === 'paid') {
-              isPaid = true;
-              paymentStatus = 'paid';
-            } else if (latestPay.status === 'pending_approval') {
-              paymentStatus = 'pending_approval';
-            } else if (latestPay.status === 'rejected') {
-              paymentStatus = 'rejected';
-            }
           }
 
-          const submittedAttempts = userAttempts.filter((a) => a.status === 'submitted');
-          const latestSubmitted = submittedAttempts[submittedAttempts.length - 1] ?? null;
-          if (latestSubmitted) {
-            userScore = latestSubmitted.score;
-            userLevel = latestSubmitted.level ?? 1;
-            userQualifiedNextLevel = Boolean(latestSubmitted.qualifiedNextLevel);
-            // If user qualified for Next Level and hasn't submitted the next level yet, allow entering Next Level!
-            hasSubmitted = !userQualifiedNextLevel;
+          if (entryState.latestSubmittedAttempt) {
+            userScore = entryState.latestSubmittedAttempt.score;
+            userLevel = entryState.hasNextLevelUnlock
+              ? entryState.nextLevelToUnlock - 1
+              : entryState.latestSubmittedAttempt.level ?? 1;
           }
+
+          hasSubmitted = false;
         }
 
         return {
@@ -80,6 +79,9 @@ router.get('/', optionalAuth, async (req: AuthenticatedRequest, res) => {
           paymentStatus,
           latestPayment,
           hasSubmitted,
+          attemptsCount,
+          paidCount,
+          unusedTickets,
           userScore,
           userLevel,
           userQualifiedNextLevel,

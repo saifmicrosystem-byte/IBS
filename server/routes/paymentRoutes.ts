@@ -37,7 +37,7 @@ const verifyPaymentSchema = z.object({
   method: z.string().trim().max(40).default('UPI / Card'),
 });
 
-// Temporary launch-testing toggle: set to false later to enforce paid-only entry for ₹25 / ₹50 / ₹100
+// Temporary launch-testing toggle: set to false later to enforce paid-only entry for ₹30 / ₹50 / ₹100
 const ENABLE_FREE_TEST_ENTRY = true;
 
 router.get('/upi-config', async (_req, res) => {
@@ -76,11 +76,11 @@ router.post('/free-test-entry', requireAuth, async (req: AuthenticatedRequest, r
       return;
     }
 
-    const alreadyPaid = await db.payments.findPaidRegistration(req.user!.userId, contest._id);
-    if (alreadyPaid) {
+    const entryState = await db.payments.getUserContestEntryState(req.user!.userId, contest._id);
+    if (entryState.unusedPaidTickets > 0 || entryState.inProgressAttempt) {
       res.json({
         alreadyPaid: true,
-        payment: alreadyPaid,
+        payment: entryState.activePaidPayment,
       });
       return;
     }
@@ -148,20 +148,19 @@ router.post('/submit-utr', requireAuth, async (req: AuthenticatedRequest, res) =
       return;
     }
 
-    const alreadyPaid = await db.payments.findPaidRegistration(req.user!.userId, contest._id);
-    if (alreadyPaid) {
+    const entryState = await db.payments.getUserContestEntryState(req.user!.userId, contest._id);
+    if (entryState.unusedPaidTickets > 0 || entryState.inProgressAttempt) {
       res.json({
         alreadyPaid: true,
-        payment: alreadyPaid,
+        payment: entryState.activePaidPayment,
       });
       return;
     }
 
-    const latestForContest = await db.payments.findLatestByUserAndContest(req.user!.userId, contest._id);
-    if (latestForContest && latestForContest.status === 'pending_approval') {
+    if (entryState.paymentStatus === 'pending_approval' && entryState.latestPayment) {
       res.status(409).json({
-        error: `UTR ${latestForContest.utrNumber} is already submitted and waiting for Admin approval.`,
-        payment: latestForContest,
+        error: `UTR ${entryState.latestPayment.utrNumber} is already submitted and waiting for Admin approval.`,
+        payment: entryState.latestPayment,
       });
       return;
     }
@@ -218,11 +217,11 @@ router.post('/create-order', requireAuth, async (req: AuthenticatedRequest, res)
       return;
     }
 
-    const alreadyPaid = await db.payments.findPaidRegistration(req.user!.userId, contest._id);
-    if (alreadyPaid) {
+    const entryState = await db.payments.getUserContestEntryState(req.user!.userId, contest._id);
+    if (entryState.unusedPaidTickets > 0 || entryState.inProgressAttempt) {
       res.json({
         alreadyPaid: true,
-        payment: alreadyPaid,
+        payment: entryState.activePaidPayment,
       });
       return;
     }
@@ -364,6 +363,22 @@ router.post('/webhook', async (req, res) => {
     res.json({ received: true });
   } catch {
     res.status(500).json({ error: 'Webhook processing error' });
+  }
+});
+
+router.get('/contest-status/:contestId', requireAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const entryState = await db.payments.getUserContestEntryState(req.user!.userId, req.params.contestId);
+    res.json({
+      isPaid: entryState.canEnterExam,
+      paymentStatus: entryState.paymentStatus,
+      latestPayment: entryState.latestPayment,
+      unusedPaidTickets: entryState.unusedPaidTickets,
+      paidCount: entryState.paidCount,
+      attemptsCompletedCount: entryState.attemptsCompletedCount,
+    });
+  } catch {
+    res.status(500).json({ error: 'Failed to load contest payment status' });
   }
 });
 

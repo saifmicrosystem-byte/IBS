@@ -2,8 +2,11 @@ import { FormEvent, useCallback, useEffect, useState } from 'react';
 import {
   ArrowLeft,
   Award,
+  Calendar,
   CheckCircle2,
+  Download,
   Edit3,
+  FileSpreadsheet,
   Gift,
   LogOut,
   Plus,
@@ -19,6 +22,7 @@ import { api, setAdminToken } from '../lib/api';
 import { LANG_LABELS, type LangCode } from '../lib/i18n';
 import type {
   AdminReferralOverviewData,
+  AdminTransactionReportData,
   Contest,
   DifficultyLevel,
   PaymentRecord,
@@ -62,7 +66,7 @@ export function AdminDashboard({
   const [authError, setAuthError] = useState('');
   const [authLoading, setAuthLoading] = useState(false);
 
-  const [tab, setTab] = useState<'questions' | 'contests' | 'payments' | 'referrals' | 'overview'>('questions');
+  const [tab, setTab] = useState<'questions' | 'contests' | 'payments' | 'referrals' | 'reports' | 'overview'>('questions');
   const [overview, setOverview] = useState<{
     metrics: {
       totalQuestions: number;
@@ -151,6 +155,14 @@ export function AdminDashboard({
   const [manualRankTitle, setManualRankTitle] = useState('');
   const [manualNote, setManualNote] = useState('');
 
+  const [reportFrom, setReportFrom] = useState('');
+  const [reportTo, setReportTo] = useState('');
+  const [reportPkg, setReportPkg] = useState<'all' | '30' | '50' | '100'>('all');
+  const [reportStatus, setReportStatus] = useState<'paid' | 'all' | 'pending_approval' | 'rejected'>('paid');
+  const [reportIncludeFree, setReportIncludeFree] = useState(true);
+  const [reportData, setReportData] = useState<AdminTransactionReportData | null>(null);
+  const [reportLoading, setReportLoading] = useState(false);
+
   const isAdmin = user?.role === 'admin';
 
   useEffect(() => {
@@ -205,9 +217,32 @@ export function AdminDashboard({
     }
   }, [isAdmin, filterSub, filterMode, searchQ]);
 
+  const loadTransactionReport = useCallback(async () => {
+    if (!isAdmin) return;
+    setReportLoading(true);
+    try {
+      const res = await api.admin.transactionReport({
+        from: reportFrom || undefined,
+        to: reportTo || undefined,
+        packageFee: reportPkg,
+        status: reportStatus,
+        includeFreeTest: reportIncludeFree,
+      });
+      setReportData(res);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to load daily transaction report');
+    } finally {
+      setReportLoading(false);
+    }
+  }, [isAdmin, reportFrom, reportTo, reportPkg, reportStatus, reportIncludeFree]);
+
   useEffect(() => {
     void loadAdminData();
   }, [loadAdminData]);
+
+  useEffect(() => {
+    void loadTransactionReport();
+  }, [loadTransactionReport]);
 
   async function handleAdminAuth(e: FormEvent) {
     e.preventDefault();
@@ -482,7 +517,7 @@ export function AdminDashboard({
         delete copy[paymentId];
         return copy;
       });
-      await loadAdminData();
+      await Promise.all([loadAdminData(), loadTransactionReport()]);
       onDataChanged();
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Failed to approve payment');
@@ -506,7 +541,7 @@ export function AdminDashboard({
         delete copy[paymentId];
         return copy;
       });
-      await loadAdminData();
+      await Promise.all([loadAdminData(), loadTransactionReport()]);
       onDataChanged();
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Failed to reject payment');
@@ -556,6 +591,173 @@ export function AdminDashboard({
     } finally {
       setProcessingWithdrawId(null);
     }
+  }
+
+  function getIstTodayStr(offsetDays = 0): string {
+    const dt = new Date(Date.now() + offsetDays * 86400000);
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Asia/Kolkata',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(dt);
+    const map: Record<string, string> = {};
+    for (const p of parts) {
+      if (p.type !== 'literal') map[p.type] = p.value;
+    }
+    return `${map.year}-${map.month}-${map.day}`;
+  }
+
+  function applyReportPreset(preset: 'today' | 'yesterday' | '7d' | '30d' | 'all') {
+    if (preset === 'today') {
+      const d = getIstTodayStr(0);
+      setReportFrom(d);
+      setReportTo(d);
+    } else if (preset === 'yesterday') {
+      const d = getIstTodayStr(-1);
+      setReportFrom(d);
+      setReportTo(d);
+    } else if (preset === '7d') {
+      setReportFrom(getIstTodayStr(-6));
+      setReportTo(getIstTodayStr(0));
+    } else if (preset === '30d') {
+      setReportFrom(getIstTodayStr(-29));
+      setReportTo(getIstTodayStr(0));
+    } else {
+      setReportFrom('');
+      setReportTo('');
+    }
+  }
+
+  function escapeCsvCell(val: string | number | boolean | null | undefined): string {
+    let str = val === null || val === undefined ? '' : String(val);
+    if (/^[=+\-@\t\r]/.test(str)) {
+      str = `'${str}`;
+    }
+    if (/[",\r\n]/.test(str)) {
+      return `"${str.replace(/"/g, '""')}"`;
+    }
+    return str;
+  }
+
+  function triggerCsvDownload(filename: string, headers: string[], rows: Array<Array<string | number>>) {
+    const lines = [
+      headers.map(escapeCsvCell).join(','),
+      ...rows.map((r) => r.map(escapeCsvCell).join(',')),
+    ];
+    const csvContent = `\uFEFF${lines.join('\r\n')}`;
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  }
+
+  function downloadDailySummaryCsv() {
+    if (!reportData) return;
+    const rangeTag = `${reportFrom || 'start'}_to_${reportTo || 'all'}`;
+    const headers = [
+      'Date (IST)',
+      'Rs.30 Paid Joined',
+      'Rs.30 Free Test',
+      'Rs.30 Collection (INR)',
+      'Rs.50 Paid Joined',
+      'Rs.50 Free Test',
+      'Rs.50 Collection (INR)',
+      'Rs.100 Paid Joined',
+      'Rs.100 Free Test',
+      'Rs.100 Collection (INR)',
+      'Total Paid Joined',
+      'Total Free Test',
+      'Unique Users',
+      'Total Entries',
+      'Total Collection (INR)',
+    ];
+    const rows: Array<Array<string | number>> = reportData.dailyRows.map((d) => [
+      d.date,
+      d.pkg30Paid,
+      d.pkg30Free,
+      d.pkg30AmountInr,
+      d.pkg50Paid,
+      d.pkg50Free,
+      d.pkg50AmountInr,
+      d.pkg100Paid,
+      d.pkg100Free,
+      d.pkg100AmountInr,
+      d.totalPaidEntries,
+      d.totalFreeTestEntries,
+      d.uniqueUsers,
+      d.totalJoined,
+      d.totalAmountInr,
+    ]);
+    const p30 = reportData.summaryByPackage.find((p) => p.packageFeeInr === 30);
+    const p50 = reportData.summaryByPackage.find((p) => p.packageFeeInr === 50);
+    const p100 = reportData.summaryByPackage.find((p) => p.packageFeeInr === 100);
+    rows.push([
+      'GRAND TOTAL',
+      p30?.paidEntries ?? 0,
+      p30?.freeTestEntries ?? 0,
+      p30?.totalAmountInr ?? 0,
+      p50?.paidEntries ?? 0,
+      p50?.freeTestEntries ?? 0,
+      p50?.totalAmountInr ?? 0,
+      p100?.paidEntries ?? 0,
+      p100?.freeTestEntries ?? 0,
+      p100?.totalAmountInr ?? 0,
+      reportData.totals.totalPaidEntries,
+      reportData.totals.totalFreeTestEntries,
+      reportData.totals.totalUniqueUsers,
+      reportData.totals.totalTransactions,
+      reportData.totals.totalRevenueInr,
+    ]);
+    triggerCsvDownload(`IBS_Daily_Summary_${rangeTag}.csv`, headers, rows);
+  }
+
+  function downloadDetailedTransactionsCsv(onlyDate?: string) {
+    if (!reportData) return;
+    const list = onlyDate
+      ? reportData.transactions.filter((t) => t.dateIst === onlyDate)
+      : reportData.transactions;
+    const tag = onlyDate || `${reportFrom || 'start'}_to_${reportTo || 'all'}`;
+    const headers = [
+      'Date (IST)',
+      'Time (IST)',
+      'Student Name',
+      'Email',
+      'User ID',
+      'Package Fee (INR)',
+      'Contest Title',
+      'Entry Type',
+      'Amount Paid (INR)',
+      'Status',
+      'UTR / Reference No',
+      'Payer UPI ID',
+      'Payment Method',
+      'Order ID',
+      'Approved By',
+    ];
+    const rows = list.map((t) => [
+      t.dateIst,
+      t.timeIst,
+      t.userName,
+      t.userEmail,
+      t.userId,
+      t.packageFeeInr,
+      t.contestTitle,
+      t.isFreeTest ? 'Free Test (₹0)' : 'Paid Entry',
+      t.amountInr,
+      t.status,
+      t.utrNumber,
+      t.payerUpiId,
+      t.method,
+      t.orderId,
+      t.approvedBy,
+    ]);
+    triggerCsvDownload(`IBS_Transactions_${tag}.csv`, headers, rows);
   }
 
   const isolatedHeader = (
@@ -702,6 +904,7 @@ export function AdminDashboard({
                     return pendingCount > 0 ? `Deposit & Payouts (${pendingCount})` : 'Deposit & Payouts';
                   })(),
                 },
+                { id: 'reports', label: '📊 Daily Reports' },
                 { id: 'overview', label: 'Metrics' },
               ] as const
             ).map((item) => (
@@ -1096,7 +1299,7 @@ export function AdminDashboard({
                     Official Deposit Details (UPI, QR &amp; Bank Account)
                   </h2>
                   <p className="text-xs text-[#b9c3ff]">
-                    Students see these exact UPI QR, copyable UPI ID, and optional Bank Deposit details on ₹25, ₹50, and ₹100 checkout pages.
+                    Students see these exact UPI QR, copyable UPI ID, and optional Bank Deposit details on ₹30, ₹50, and ₹100 checkout pages.
                   </p>
                 </div>
               </div>
@@ -1948,6 +2151,334 @@ export function AdminDashboard({
                 )}
               </div>
             </div>
+          )}
+        </div>
+      )}
+
+      {tab === 'reports' && (
+        <div className="space-y-4">
+          {/* Filters & Quick Export Header */}
+          <div className="stage-card p-5 space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2 className="stage-heading font-display text-lg font-black inline-flex items-center gap-2">
+                  <FileSpreadsheet className="w-5 h-5 text-[#ffd45a]" />
+                  Daily Transaction &amp; Contest Join Report (IST)
+                </h2>
+                <p className="text-xs text-[#b9c3ff] mt-0.5">
+                  ₹30, ₹50 aur ₹100 contests me kis date me kitne users ne join kiya — filter karein aur Excel/CSV download karein.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={!reportData || reportData.dailyRows.length === 0}
+                  onClick={downloadDailySummaryCsv}
+                  className="stage-btn-gold min-h-[40px] px-4 py-2 text-xs font-black inline-flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Date-Wise Summary CSV</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!reportData || reportData.transactions.length === 0}
+                  onClick={() => downloadDetailedTransactionsCsv()}
+                  className="min-h-[40px] px-4 py-2 rounded-full bg-gradient-to-b from-[#22c55e] to-[#15803d] border border-[#86efac] text-white text-xs font-black inline-flex items-center gap-1.5 hover:brightness-105 disabled:opacity-50"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>All Transactions CSV</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Quick Date Presets */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-mono text-[#ffd45a] inline-flex items-center gap-1 mr-1">
+                <Calendar className="w-3.5 h-3.5" />
+                Quick Range:
+              </span>
+              {(
+                [
+                  { id: 'today', label: 'Today' },
+                  { id: 'yesterday', label: 'Yesterday' },
+                  { id: '7d', label: 'Last 7 Days' },
+                  { id: '30d', label: 'Last 30 Days' },
+                  { id: 'all', label: 'All Time' },
+                ] as const
+              ).map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => applyReportPreset(p.id)}
+                  className="px-3 py-1 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 text-[11px] font-bold text-white"
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Custom Date & Package Filters */}
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+              <div>
+                <label className="block text-[10px] font-mono text-[#b9c3ff] mb-1">From Date</label>
+                <input
+                  type="date"
+                  value={reportFrom}
+                  onChange={(e) => setReportFrom(e.target.value)}
+                  className="stage-input w-full px-2.5 py-2 text-xs font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-mono text-[#b9c3ff] mb-1">To Date</label>
+                <input
+                  type="date"
+                  value={reportTo}
+                  onChange={(e) => setReportTo(e.target.value)}
+                  className="stage-input w-full px-2.5 py-2 text-xs font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-mono text-[#b9c3ff] mb-1">Contest Package</label>
+                <select
+                  value={reportPkg}
+                  onChange={(e) => setReportPkg(e.target.value as 'all' | '30' | '50' | '100')}
+                  className="stage-input w-full px-2.5 py-2 text-xs"
+                >
+                  <option value="all">All (₹30, ₹50, ₹100)</option>
+                  <option value="30">₹30 Silver Package</option>
+                  <option value="50">₹50 Gold Package</option>
+                  <option value="100">₹100 Diamond Package</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-[10px] font-mono text-[#b9c3ff] mb-1">Payment Status</label>
+                <select
+                  value={reportStatus}
+                  onChange={(e) =>
+                    setReportStatus(e.target.value as 'paid' | 'all' | 'pending_approval' | 'rejected')
+                  }
+                  className="stage-input w-full px-2.5 py-2 text-xs"
+                >
+                  <option value="paid">Approved / Paid Only</option>
+                  <option value="all">All Statuses</option>
+                  <option value="pending_approval">Pending Approval</option>
+                  <option value="rejected">Rejected</option>
+                </select>
+              </div>
+              <div className="flex items-end">
+                <label className="w-full min-h-[36px] px-3 py-2 rounded-xl bg-white/5 border border-white/15 flex items-center gap-2 text-xs text-white cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={reportIncludeFree}
+                    onChange={(e) => setReportIncludeFree(e.target.checked)}
+                    className="accent-[#4ade80]"
+                  />
+                  <span>Include ₹0 Free Test</span>
+                </label>
+              </div>
+            </div>
+          </div>
+
+          {/* Package-Wise Totals Cards (₹30, ₹50, ₹100) */}
+          {reportData && (
+            <>
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                {reportData.summaryByPackage.map((pkg) => (
+                  <div key={pkg.packageFeeInr} className="stage-card p-4 space-y-1.5">
+                    <p className="text-xs font-mono font-bold text-[#ffd45a]">{pkg.label}</p>
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="font-mono text-2xl font-black text-white tabular-nums">
+                        {pkg.totalEntries}
+                      </span>
+                      <span className="text-[11px] font-mono text-[#7dd3fc] tabular-nums">
+                        {pkg.uniqueUsers} Users
+                      </span>
+                    </div>
+                    <div className="text-[11px] font-mono text-[#cbd5ff] flex items-center justify-between pt-1 border-t border-white/10 tabular-nums">
+                      <span>
+                        Paid: <strong className="text-[#4ade80]">{pkg.paidEntries}</strong>
+                        {pkg.freeTestEntries > 0 ? ` · Free: ${pkg.freeTestEntries}` : ''}
+                      </span>
+                      <span className="text-[#4ade80] font-black">
+                        ₹{pkg.totalAmountInr.toLocaleString('en-IN')}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+
+                <div className="stage-card p-4 space-y-1.5 border-[#4ade80]/50">
+                  <p className="text-xs font-mono font-bold text-[#4ade80]">GRAND TOTAL</p>
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className="font-mono text-2xl font-black text-[#ffd45a] tabular-nums">
+                      ₹{reportData.totals.totalRevenueInr.toLocaleString('en-IN')}
+                    </span>
+                    <span className="text-[11px] font-mono text-[#cbd5ff] tabular-nums">
+                      {reportData.totals.totalUniqueUsers} Users
+                    </span>
+                  </div>
+                  <div className="text-[11px] font-mono text-[#cbd5ff] pt-1 border-t border-white/10 tabular-nums">
+                    Paid: <strong className="text-white">{reportData.totals.totalPaidEntries}</strong> · Free:{' '}
+                    {reportData.totals.totalFreeTestEntries} · Total: {reportData.totals.totalTransactions}
+                  </div>
+                </div>
+              </div>
+
+              {/* Date-Wise Breakdown Table */}
+              <div className="stage-card p-5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="stage-heading font-display text-base font-black">
+                    Date-Wise Join Summary ({reportData.dailyRows.length} Days)
+                  </h3>
+                  {reportLoading && (
+                    <span className="text-xs font-mono text-[#ffd45a]">Refreshing...</span>
+                  )}
+                </div>
+
+                {reportData.dailyRows.length === 0 ? (
+                  <p className="py-8 text-center text-xs text-[#b9c3ff]">
+                    No transactions found for the selected date range and filters.
+                  </p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs font-mono tabular-nums border-collapse">
+                      <thead>
+                        <tr className="border-b border-white/15 text-[#ffd45a]">
+                          <th className="py-2 pr-3">Date (IST)</th>
+                          <th className="py-2 px-2">₹30 Joined</th>
+                          <th className="py-2 px-2">₹50 Joined</th>
+                          <th className="py-2 px-2">₹100 Joined</th>
+                          <th className="py-2 px-2">Total Joined</th>
+                          <th className="py-2 px-2">Revenue (₹)</th>
+                          <th className="py-2 pl-2 text-right">Export</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {reportData.dailyRows.map((d) => (
+                          <tr key={d.date} className="border-b border-white/10 hover:bg-white/5">
+                            <td className="py-2.5 pr-3 font-bold text-white whitespace-nowrap">{d.date}</td>
+                            <td className="py-2.5 px-2 whitespace-nowrap">
+                              <span className="text-white font-bold">{d.pkg30Paid + d.pkg30Free}</span>
+                              {d.pkg30Free > 0 && (
+                                <span className="text-[10px] text-[#94a3b8]"> ({d.pkg30Paid}P/{d.pkg30Free}F)</span>
+                              )}
+                              <span className="block text-[10px] text-[#4ade80]">₹{d.pkg30AmountInr.toLocaleString('en-IN')}</span>
+                            </td>
+                            <td className="py-2.5 px-2 whitespace-nowrap">
+                              <span className="text-white font-bold">{d.pkg50Paid + d.pkg50Free}</span>
+                              {d.pkg50Free > 0 && (
+                                <span className="text-[10px] text-[#94a3b8]"> ({d.pkg50Paid}P/{d.pkg50Free}F)</span>
+                              )}
+                              <span className="block text-[10px] text-[#4ade80]">₹{d.pkg50AmountInr.toLocaleString('en-IN')}</span>
+                            </td>
+                            <td className="py-2.5 px-2 whitespace-nowrap">
+                              <span className="text-white font-bold">{d.pkg100Paid + d.pkg100Free}</span>
+                              {d.pkg100Free > 0 && (
+                                <span className="text-[10px] text-[#94a3b8]"> ({d.pkg100Paid}P/{d.pkg100Free}F)</span>
+                              )}
+                              <span className="block text-[10px] text-[#4ade80]">₹{d.pkg100AmountInr.toLocaleString('en-IN')}</span>
+                            </td>
+                            <td className="py-2.5 px-2 whitespace-nowrap">
+                              <span className="font-bold text-[#7dd3fc]">{d.totalJoined}</span>
+                              <span className="block text-[10px] text-[#b9c3ff]">{d.uniqueUsers} Users</span>
+                            </td>
+                            <td className="py-2.5 px-2 font-black text-[#ffd45a] whitespace-nowrap">
+                              ₹{d.totalAmountInr.toLocaleString('en-IN')}
+                            </td>
+                            <td className="py-2.5 pl-2 text-right whitespace-nowrap">
+                              <button
+                                type="button"
+                                onClick={() => downloadDetailedTransactionsCsv(d.date)}
+                                className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 border border-[#ffd45a]/40 text-[#ffd45a] text-[11px] font-bold inline-flex items-center gap-1"
+                              >
+                                <Download className="w-3 h-3" />
+                                CSV
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+
+              {/* Detailed Transactions Table */}
+              <div className="stage-card p-5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="stage-heading font-display text-base font-black">
+                    Detailed Transactions ({reportData.transactions.length})
+                  </h3>
+                  <button
+                    type="button"
+                    disabled={reportData.transactions.length === 0}
+                    onClick={() => downloadDetailedTransactionsCsv()}
+                    className="stage-btn min-h-[34px] px-3 py-1 text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
+                  >
+                    <Download className="w-3.5 h-3.5 text-[#ffd45a]" />
+                    Download Excel/CSV
+                  </button>
+                </div>
+
+                {reportData.transactions.length === 0 ? (
+                  <p className="py-6 text-center text-xs text-[#b9c3ff]">No matching transactions.</p>
+                ) : (
+                  <div className="overflow-x-auto max-h-[420px] overflow-y-auto">
+                    <table className="w-full text-left text-xs font-mono tabular-nums border-collapse">
+                      <thead className="sticky top-0 bg-[#0a1250] z-10">
+                        <tr className="border-b border-white/15 text-[#ffd45a]">
+                          <th className="py-2 pr-3">Date &amp; Time</th>
+                          <th className="py-2 px-2">Student</th>
+                          <th className="py-2 px-2">Package</th>
+                          <th className="py-2 px-2">UTR / Ref</th>
+                          <th className="py-2 px-2">Amount</th>
+                          <th className="py-2 pl-2">Status</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {reportData.transactions.map((t) => (
+                          <tr key={t.id} className="border-b border-white/10 hover:bg-white/5">
+                            <td className="py-2 pr-3 whitespace-nowrap">
+                              <span className="text-white font-bold">{t.dateIst}</span>
+                              <span className="block text-[10px] text-[#94a3b8]">{t.timeIst} IST</span>
+                            </td>
+                            <td className="py-2 px-2">
+                              <span className="text-white font-bold block truncate max-w-[160px]">{t.userName}</span>
+                              <span className="text-[10px] text-[#b9c3ff] block truncate max-w-[160px]">{t.userEmail}</span>
+                            </td>
+                            <td className="py-2 px-2 whitespace-nowrap">
+                              <span className="text-[#7dd3fc] font-bold">₹{t.packageFeeInr}</span>
+                              <span className="block text-[10px] text-[#94a3b8]">
+                                {t.isFreeTest ? 'Free Test' : 'Paid Entry'}
+                              </span>
+                            </td>
+                            <td className="py-2 px-2 whitespace-nowrap text-[#cbd5ff]">
+                              {t.utrNumber || t.orderId}
+                            </td>
+                            <td className="py-2 px-2 font-black text-[#4ade80] whitespace-nowrap">
+                              ₹{t.amountInr.toLocaleString('en-IN')}
+                            </td>
+                            <td className="py-2 pl-2 whitespace-nowrap">
+                              <span
+                                className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                                  t.status === 'paid'
+                                    ? 'bg-[#1faa59]/25 text-[#4ade80]'
+                                    : t.status === 'rejected'
+                                    ? 'bg-[#e03144]/25 text-[#ff7b8a]'
+                                    : 'bg-[#f5c542]/20 text-[#ffd45a]'
+                                }`}
+                              >
+                                {t.status}
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </>
           )}
         </div>
       )}

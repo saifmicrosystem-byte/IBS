@@ -2,7 +2,7 @@ export type StageTierTheme = 't0' | 't10' | 't20' | 't50';
 
 export function getTierFromFee(feeInr: number): StageTierTheme {
   if (feeInr <= 0) return 't0';
-  if (feeInr <= 25) return 't10';
+  if (feeInr <= 30) return 't10';
   if (feeInr <= 50) return 't20';
   return 't50';
 }
