@@ -255,7 +255,13 @@ export const api = {
 
   payments: {
     upiConfig() {
-      return request<{ settings: PaymentSettings }>('/api/payments/upi-config');
+      return request<{ settings: PaymentSettings; freeTestEnabled?: boolean }>('/api/payments/upi-config');
+    },
+    freeTestEntry(contestId: string) {
+      return request<{ alreadyPaid: boolean; payment: PaymentRecord }>('/api/payments/free-test-entry', {
+        method: 'POST',
+        body: JSON.stringify({ contestId }),
+      });
     },
     submitUtr(payload: { contestId: string; utrNumber: string; payerUpiId?: string }) {
       return request<{ alreadyPaid: boolean; payment: PaymentRecord }>('/api/payments/submit-utr', {

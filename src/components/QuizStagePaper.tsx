@@ -450,8 +450,8 @@ export function QuizStagePaper({
 
   // Base 10 contestants for current question sorted ascending by millisecond time
   const questionScheduledCards = useMemo(
-    () => buildQuestionFastestFeed(currentIdx, effectiveRealSeeds),
-    [currentIdx, effectiveRealSeeds]
+    () => buildQuestionFastestFeed(currentIdx, effectiveRealSeeds, isPracticeMode ? 15000 : 0),
+    [currentIdx, effectiveRealSeeds, isPracticeMode]
   );
 
   const userAnswerKey = activeQ ? `${currentIdx}-${activeQ._id}` : '';

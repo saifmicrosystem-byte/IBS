@@ -13,6 +13,7 @@ import {
   RefreshCw,
   ShieldCheck,
   Smartphone,
+  Zap,
 } from 'lucide-react';
 import { api } from '../lib/api';
 import { getTierFromFee } from './StageEmblem';
@@ -48,6 +49,8 @@ export function ContestPaymentPage({
   const [payerUpiId, setPayerUpiId] = useState('');
   const [copiedField, setCopiedField] = useState<'upi' | 'amount' | 'account' | 'ifsc' | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [freeTestEnabled, setFreeTestEnabled] = useState(false);
+  const [freeTestLoading, setFreeTestLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
   const [localPayment, setLocalPayment] = useState<PaymentRecord | null>(null);
@@ -60,6 +63,7 @@ export function ContestPaymentPage({
       if (cfg.settings) {
         setUpiSettings(cfg.settings);
       }
+      setFreeTestEnabled(Boolean(cfg.freeTestEnabled));
       if (user) {
         const ordersRes = await api.payments.myOrders();
         const forContest = ordersRes.orders.filter((o) => o.contestId === contest._id);
@@ -158,6 +162,31 @@ export function ContestPaymentPage({
       setError(err instanceof Error ? err.message : 'Unable to submit UTR for approval');
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  async function handleFreeTestEntry() {
+    if (!user) {
+      onOpenAuth();
+      return;
+    }
+
+    setFreeTestLoading(true);
+    setError('');
+    try {
+      const res = await api.payments.freeTestEntry(contest._id);
+      setLocalPayment(res.payment);
+      onPaymentUpdated();
+      onEnterApprovedExam({
+        ...contest,
+        isPaid: true,
+        isEnrolled: true,
+        paymentStatus: 'paid',
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to enter free test mode');
+    } finally {
+      setFreeTestLoading(false);
     }
   }
 
@@ -352,25 +381,37 @@ export function ContestPaymentPage({
         {/* Right: UTR Verification Form / Pending Approval Gate / Approved Launch */}
         <section className="lg:col-span-7 stage-card p-5 sm:p-6 flex flex-col justify-between space-y-5">
           {!user ? (
-            <div className="my-auto py-8 text-center space-y-4">
+            <div className="my-auto py-6 text-center space-y-4">
               <div className="w-14 h-14 rounded-full bg-[#f5c542]/15 border border-[#f5c542] text-[#ffd45a] flex items-center justify-center mx-auto">
                 <ShieldCheck className="w-7 h-7" />
               </div>
               <div className="space-y-1.5">
                 <h2 className="stage-heading font-display text-xl font-black text-white">
-                  Sign In to Submit Your UTR Number
+                  Sign In to Join Contest
                 </h2>
                 <p className="text-xs sm:text-sm text-[#cbd5ff] max-w-md mx-auto">
-                  After scanning the UPI QR or paying ₹{contest.entryFeeInr}, sign in to your student account so Admin can approve your UTR and unlock the exam for your ID.
+                  Sign in with Google or Email to submit your UTR — or try this ₹{contest.entryFeeInr} contest in temporary Free Test Mode!
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={onOpenAuth}
-                className="stage-btn-gold min-h-[48px] px-6 py-3 text-sm"
-              >
-                Sign In / Create Account
-              </button>
+              <div className="flex flex-col sm:flex-row items-center justify-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={onOpenAuth}
+                  className="stage-btn-gold min-h-[48px] px-6 py-3 text-sm w-full sm:w-auto"
+                >
+                  Sign In / Create Account
+                </button>
+                {freeTestEnabled && contest.status !== 'upcoming' && (
+                  <button
+                    type="button"
+                    onClick={() => void handleFreeTestEntry()}
+                    className="min-h-[48px] px-5 py-3 rounded-full bg-gradient-to-b from-[#22c55e] to-[#15803d] border border-[#86efac] text-white text-sm font-extrabold inline-flex items-center justify-center gap-1.5 shadow-[0_0_16px_rgba(34,197,94,0.45)] hover:brightness-105 w-full sm:w-auto"
+                  >
+                    <Zap className="w-4 h-4 shrink-0" />
+                    <span>Free Test Entry (₹0) →</span>
+                  </button>
+                )}
+              </div>
             </div>
           ) : isApproved ? (
             <div className="my-auto py-4 space-y-5 text-center">
@@ -479,15 +520,45 @@ export function ContestPaymentPage({
               </div>
             </div>
           ) : (
-            <form onSubmit={handleSubmitUtr} className="space-y-4">
-              <div className="space-y-1">
-                <h2 className="stage-heading font-display text-lg sm:text-xl font-black text-white">
-                  Enter UTR / Reference Number
-                </h2>
-                <p className="text-xs text-[#cbd5ff]">
-                  Step 1: Pay ₹{contest.entryFeeInr} using the QR code or copied UPI ID. Step 2: Enter the 12-digit UTR / Ref Number below for Admin verification.
-                </p>
-              </div>
+            <div className="space-y-4">
+              {freeTestEnabled && contest.status !== 'upcoming' && (
+                <div className="rounded-2xl bg-[#16a34a]/20 border-2 border-[#4ade80] p-4 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-mono font-extrabold text-[#86efac] uppercase tracking-wide">
+                      ⚡ Temporary Free Test Mode
+                    </span>
+                    <span className="text-xs font-mono font-black text-[#ffd45a]">
+                      ₹0 Free Trial
+                    </span>
+                  </div>
+                  <p className="text-xs text-[#dcfce7] leading-snug">
+                    Abhi testing ke liye aap ₹{contest.entryFeeInr} wala ye contest bina payment ke <strong>Free Test</strong> kar sakte hain.
+                  </p>
+                  <button
+                    type="button"
+                    disabled={freeTestLoading}
+                    onClick={() => void handleFreeTestEntry()}
+                    className="w-full min-h-[46px] px-4 py-2.5 rounded-full bg-gradient-to-b from-[#22c55e] to-[#15803d] border border-[#86efac] text-white text-sm font-black inline-flex items-center justify-center gap-2 shadow-[0_0_16px_rgba(34,197,94,0.45)] hover:brightness-105 disabled:opacity-60"
+                  >
+                    <Zap className="w-4 h-4 shrink-0" />
+                    <span>
+                      {freeTestLoading
+                        ? 'Unlocking Free Test...'
+                        : `Free Test Entry — Enter ₹${contest.entryFeeInr} Contest Free →`}
+                    </span>
+                  </button>
+                </div>
+              )}
+
+              <form onSubmit={handleSubmitUtr} className="space-y-4">
+                <div className="space-y-1">
+                  <h2 className="stage-heading font-display text-lg sm:text-xl font-black text-white">
+                    Enter UTR / Reference Number
+                  </h2>
+                  <p className="text-xs text-[#cbd5ff]">
+                    Step 1: Pay ₹{contest.entryFeeInr} using the QR code or copied UPI ID. Step 2: Enter the 12-digit UTR / Ref Number below for Admin verification.
+                  </p>
+                </div>
 
               {isRejected && (
                 <div
@@ -563,6 +634,7 @@ export function ContestPaymentPage({
                 </p>
               </div>
             </form>
+            </div>
           )}
         </section>
       </div>

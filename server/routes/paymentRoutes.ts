@@ -37,12 +37,95 @@ const verifyPaymentSchema = z.object({
   method: z.string().trim().max(40).default('UPI / Card'),
 });
 
+// Temporary launch-testing toggle: set to false later to enforce paid-only entry for ₹25 / ₹50 / ₹100
+const ENABLE_FREE_TEST_ENTRY = true;
+
 router.get('/upi-config', async (_req, res) => {
   try {
     const settings = await db.paymentSettings.getOrCreate();
-    res.json({ settings });
+    res.json({ settings, freeTestEnabled: ENABLE_FREE_TEST_ENTRY });
   } catch {
     res.status(500).json({ error: 'Unable to load payment details' });
+  }
+});
+
+// Temporary Free Test Entry endpoint (₹0, no referral cash rewards, easy to disable via ENABLE_FREE_TEST_ENTRY = false)
+router.post('/free-test-entry', requireAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    if (!ENABLE_FREE_TEST_ENTRY) {
+      res.status(403).json({
+        error: 'Free test mode is currently closed. Please complete UPI payment to join this contest.',
+      });
+      return;
+    }
+
+    const body = sanitizeInput(req.body);
+    const parsed = createOrderSchema.safeParse(body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Valid contestId is required' });
+      return;
+    }
+
+    const contest = await db.contests.findById(parsed.data.contestId);
+    if (!contest) {
+      res.status(404).json({ error: 'Scholarship package not found' });
+      return;
+    }
+    if (contest.status === 'upcoming') {
+      res.status(400).json({ error: 'This scholarship package has not opened for entries yet' });
+      return;
+    }
+
+    const alreadyPaid = await db.payments.findPaidRegistration(req.user!.userId, contest._id);
+    if (alreadyPaid) {
+      res.json({
+        alreadyPaid: true,
+        payment: alreadyPaid,
+      });
+      return;
+    }
+
+    const user = await db.users.findById(req.user!.userId);
+    const nowIso = new Date().toISOString();
+    const suffix = `${Date.now().toString(36)}_${crypto.randomBytes(2).toString('hex')}`;
+    const payment = await db.payments.create({
+      userId: req.user!.userId,
+      userName: user?.name || req.user!.name,
+      userEmail: user?.email || req.user!.email,
+      contestId: contest._id,
+      contestTitle: contest.title,
+      orderId: `free_test_${contest._id}_${suffix}`,
+      paymentId: `FREE-${suffix.toUpperCase()}`,
+      utrNumber: `FREETEST-${Date.now().toString(36).toUpperCase()}`,
+      utrSubmittedAt: nowIso,
+      approvedBy: 'system:free_test',
+      reviewNote: 'Temporary Free Test Entry (₹0)',
+      amountInr: 0,
+      currency: 'INR',
+      method: 'Free Test Entry (₹0)',
+      gateway: 'free_test',
+      status: 'paid',
+      paidAt: nowIso,
+    });
+
+    await db.contests.incrementEnrolled(contest._id);
+    realtimeHub.broadcast('payment:updated', {
+      userId: req.user!.userId,
+      contestId: contest._id,
+      status: payment.status,
+      orderId: payment.orderId,
+    });
+    realtimeHub.broadcast('contest:enrolled', {
+      contestId: contest._id,
+      contestTitle: contest.title,
+    });
+
+    res.status(201).json({
+      alreadyPaid: false,
+      payment,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Unable to activate free test entry' });
   }
 });
 

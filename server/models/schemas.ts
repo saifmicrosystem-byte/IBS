@@ -122,7 +122,7 @@ export interface IPayment {
   amountInr: number;
   currency: 'INR';
   method: string;
-  gateway: 'razorpay' | 'sandbox_hmac' | 'manual_upi';
+  gateway: 'razorpay' | 'sandbox_hmac' | 'manual_upi' | 'free_test';
   status: PaymentStatus;
   createdAt: string;
   paidAt?: string;

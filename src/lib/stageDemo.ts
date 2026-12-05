@@ -41,9 +41,14 @@ export interface RealParticipantSeed {
  */
 export function buildQuestionFastestFeed(
   questionIdx: number,
-  realParticipants: RealParticipantSeed[] = []
+  realParticipants: RealParticipantSeed[] = [],
+  minDelayMs = 0
 ): FastestCard[] {
   const cards: FastestCard[] = [];
+  const shiftCardTime = (rawMs: number) =>
+    minDelayMs > 0
+      ? Math.max(minDelayMs + 150, Math.min(minDelayMs + 12500, minDelayMs + rawMs - 900))
+      : rawMs;
 
   // Include live/real contestants with slight deterministic per-question ms offset
   realParticipants.slice(0, 6).forEach((p, idx) => {
@@ -53,7 +58,7 @@ export function buildQuestionFastestFeed(
       id: `real-${idx}-${p.name}`,
       name: p.name,
       institution: p.institution || 'Scholar',
-      timeMs: ms,
+      timeMs: shiftCardTime(ms),
       isDemo: false,
     });
   });
@@ -62,11 +67,12 @@ export function buildQuestionFastestFeed(
   DEMO_CONTESTANTS.forEach((d, idx) => {
     const baseMs = d.timesMs[questionIdx % d.timesMs.length];
     const cycleShift = questionIdx >= d.timesMs.length ? ((questionIdx * 313 + idx * 179) % 620) - 240 : 0;
+    const rawMs = Math.max(1050, baseMs + cycleShift);
     cards.push({
       id: `${d.id}-q${questionIdx}`,
       name: d.name,
       institution: d.state,
-      timeMs: Math.max(1050, baseMs + cycleShift),
+      timeMs: shiftCardTime(rawMs),
       isDemo: true,
     });
   });
