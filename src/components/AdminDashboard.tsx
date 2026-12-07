@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { api, setAdminToken } from '../lib/api';
 import { LANG_LABELS, type LangCode } from '../lib/i18n';
+import { getReferralLevelTitle } from '../lib/referralLevels';
 import type {
   AdminReferralOverviewData,
   AdminTransactionReportData,
@@ -1838,7 +1839,7 @@ export function AdminDashboard({
                 {refDraft.levelPercents.slice(0, refDraft.maxLevels).map((pct, idx) => (
                   <div key={idx} className="space-y-1">
                     <label className="block text-[11px] font-mono text-[#cbd5ff]">
-                      Level {idx + 1} (%)
+                      {getReferralLevelTitle(idx + 1)} (%)
                     </label>
                     <input
                       type="number"
@@ -2134,7 +2135,7 @@ export function AdminDashboard({
                               ? `Rank ${row.rankTitle}`
                               : row.entryType === 'admin_adjustment'
                               ? 'Admin Adj'
-                              : `L${row.level} (${row.percent}%)`}
+                              : `${getReferralLevelTitle(row.level)} (${row.percent}%)`}
                           </p>
                           <p className="text-[11px] text-[#b9c3ff] truncate">{row.note}</p>
                         </div>

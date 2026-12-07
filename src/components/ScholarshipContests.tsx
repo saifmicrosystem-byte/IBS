@@ -128,6 +128,7 @@ export function ScholarshipContests({
   const [resultContestId, setResultContestId] = useState<string>('');
   const [loadingId, setLoadingId] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [translatingLang, setTranslatingLang] = useState(false);
   const [error, setError] = useState('');
   const [cameraErrorContestId, setCameraErrorContestId] = useState<string | null>(null);
   const autoExamSubmittedRef = useRef(false);
@@ -274,10 +275,13 @@ export function ScholarshipContests({
     }
     if (examLangRef.current === lang) return;
     examLangRef.current = lang;
+    let cancelled = false;
+    setTranslatingLang(true);
     const uniqueIds = Array.from(new Set(activeExam.questions.map((q) => q._id)));
     void api.questions
       .translate(uniqueIds, lang)
       .then((res) => {
+        if (cancelled) return;
         const byId = new Map(res.questions.map((tQ) => [tQ._id, tQ]));
         setActiveExam((prev) => {
           if (!prev) return prev;
@@ -290,7 +294,13 @@ export function ScholarshipContests({
           };
         });
       })
-      .catch(() => undefined);
+      .catch(() => undefined)
+      .finally(() => {
+        if (!cancelled) setTranslatingLang(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [lang, activeExam?.attemptId]);
 
   // Sync WebSocket lobby updates into activeLobby state
@@ -667,6 +677,7 @@ export function ScholarshipContests({
           error={error}
           isPracticeMode={false}
           paused={isPreStartActive}
+          translatingLang={translatingLang}
           anchorPhase={isStrictAnchorFlow ? anchorPhase : undefined}
           revealedInfo={isStrictAnchorFlow ? revealResult : null}
           lockSelectionOnPick={isStrictAnchorFlow}

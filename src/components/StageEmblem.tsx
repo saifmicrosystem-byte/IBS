@@ -155,6 +155,14 @@ function getOrCreateAudioCtx(): AudioContext | null {
   return audioCtx;
 }
 
+export function getSharedStageAudioContext(): AudioContext | null {
+  try {
+    return getOrCreateAudioCtx();
+  } catch {
+    return null;
+  }
+}
+
 export function unlockStageAudio(): void {
   try {
     getOrCreateAudioCtx();

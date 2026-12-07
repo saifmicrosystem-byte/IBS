@@ -9,6 +9,7 @@ import {
   withdrawalRequests,
   type RankRewardTierRecord,
 } from '../../src/db/schema.ts';
+import { getReferralLevelTitle } from '../../src/lib/referralLevels.ts';
 
 export const DEFAULT_LEVEL_PERCENTS = [5, 7, 10];
 
@@ -502,7 +503,7 @@ export async function distributeReferralRewardsForPayment(payment: {
             percentBps,
             baseAmountPaise,
             amountPaise,
-            note: `Level ${node.level} (${pct}%) commission on ${payer.name}'s ₹${payment.amountInr} quiz entry`,
+            note: `${getReferralLevelTitle(node.level)} (${pct}%) commission on ${payer.name}'s ₹${payment.amountInr} quiz entry`,
           })
           .onConflictDoNothing({ target: referralCommissions.txKey })
           .returning({ id: referralCommissions.id });

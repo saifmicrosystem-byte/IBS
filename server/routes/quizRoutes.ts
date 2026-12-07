@@ -4,6 +4,7 @@ import { db } from '../repositories/dataStore.js';
 import { AuthenticatedRequest, optionalAuth, requireAuth, sanitizeInput } from '../middleware/auth.js';
 import { realtimeHub } from '../services/realtimeService.js';
 import {
+  getLastTtsError,
   normalizeLangCode,
   synthesizeMaleAnchorSpeech,
   translateQuestionsBatch,

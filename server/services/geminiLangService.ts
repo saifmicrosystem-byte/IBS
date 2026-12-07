@@ -4,7 +4,7 @@ import { eq, sql } from 'drizzle-orm';
 import { pgDb } from '../../src/db/index.ts';
 import { ttsCache } from '../../src/db/schema.ts';
 import { SPEECH_PHRASES } from '../../src/lib/i18n.ts';
-import { buildLocalizedAnchorScript } from '../../src/lib/anchorScript.ts';
+import { buildLocalizedAnchorScript, buildStructuredAnchorParts } from '../../src/lib/anchorScript.ts';
 import {
   getStaticQuestionTranslation,
   type SupportedLangCode,
@@ -22,20 +22,53 @@ const LANG_NAME_BY_CODE: Record<SupportedLangCode, string> = {
 };
 
 const VOICE_NAME = 'Charon';
+const TTS_MODELS = ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts'] as const;
+let ttsSerialQueue: Promise<void> = Promise.resolve();
+let lastTtsError = '';
+
+export function getLastTtsError(): string {
+  return lastTtsError;
+}
+
 const runtimeTranslationCache = new Map<string, TranslatedQuestionFields>();
 const ttsAudioCache = new Map<string, Buffer>();
 const inFlightTts = new Map<string, Promise<Buffer | null>>();
 const MAX_TTS_CACHE = 240;
 
+let cachedAiKey = '';
+let cachedAiClient: GoogleGenAI | null = null;
+let cachedTtsKey = '';
+let cachedTtsClient: GoogleGenAI | null = null;
+
 function getAiClient(): GoogleGenAI | null {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  const apiKey = process.env.GEMINI_API_KEY?.trim() || '';
   if (!apiKey) return null;
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: { 'User-Agent': 'aistudio-build' },
-    },
-  });
+  if (!cachedAiClient || cachedAiKey !== apiKey) {
+    cachedAiKey = apiKey;
+    cachedAiClient = new GoogleGenAI({
+      apiKey,
+      httpOptions: {
+        headers: { 'User-Agent': 'aistudio-build' },
+      },
+    });
+  }
+  return cachedAiClient;
+}
+
+function getTtsAiClient(): GoogleGenAI | null {
+  const apiKey = process.env.GEMINI_API_KEY?.trim() || '';
+  if (!apiKey) return null;
+  if (!cachedTtsClient || cachedTtsKey !== apiKey) {
+    cachedTtsKey = apiKey;
+    cachedTtsClient = new GoogleGenAI({
+      apiKey,
+      apiVersion: 'v1beta',
+      httpOptions: {
+        headers: { 'User-Agent': 'aistudio-build' },
+      },
+    });
+  }
+  return cachedTtsClient;
 }
 
 export function isGeminiConfigured(): boolean {
@@ -57,10 +90,12 @@ export function normalizeLangCode(raw: unknown): SupportedLangCode {
   return 'hi';
 }
 
+const TTS_CACHE_VERSION = 'v2';
+
 export function computeTtsCacheKey(lang: SupportedLangCode, cleanText: string): string {
   return crypto
     .createHash('sha256')
-    .update(`${VOICE_NAME}::${lang}::${cleanText}`)
+    .update(`${TTS_CACHE_VERSION}::${VOICE_NAME}::${lang}::${cleanText}`)
     .digest('hex');
 }
 
@@ -82,11 +117,26 @@ export async function translateQuestionsBatch<T extends TranslatableQuestionLike
   items: T[],
   targetLang: SupportedLangCode
 ): Promise<T[]> {
-  if (targetLang === 'en' || items.length === 0) {
+  if (items.length === 0) {
+    return items;
+  }
+
+  // If English is requested and all items are already ASCII/Latin (no Indic Unicode script), return immediately
+  const hasIndicScript = (item: TranslatableQuestionLike) =>
+    /[\u0900-\u0DFF]/.test(`${item.prompt} ${item.options.join(' ')} ${item.explanation || ''}`);
+
+  if (targetLang === 'en' && items.every((item) => !hasIndicScript(item))) {
     return items;
   }
 
   const resolved: Array<TranslatedQuestionFields | null> = items.map((item) => {
+    if (targetLang === 'en' && !hasIndicScript(item)) {
+      return {
+        prompt: item.prompt,
+        options: item.options,
+        explanation: item.explanation || '',
+      };
+    }
     const key = item.prompt.trim();
     const fromStatic = getStaticQuestionTranslation(key, targetLang);
     if (fromStatic) return fromStatic;
@@ -252,56 +302,105 @@ export async function synthesizeMaleAnchorSpeech(params: {
     return buf ? { buffer: buf, source: 'gemini' } : null;
   }
 
-  const ai = getAiClient();
-  if (!ai) {
+  const ttsAi = getTtsAiClient();
+  if (!ttsAi) {
     return null;
   }
 
   const languageName = LANG_NAME_BY_CODE[params.lang];
+  const runQueued = <T,>(fn: () => Promise<T>): Promise<T> => {
+    const next = ttsSerialQueue.then(fn, fn);
+    ttsSerialQueue = next.then(
+      () => new Promise((r) => setTimeout(r, 200)),
+      () => new Promise((r) => setTimeout(r, 200))
+    );
+    return next;
+  };
+
+  const isQuotaOrRateLimit = (err: unknown): boolean => {
+    const msg = err instanceof Error ? err.message : String(err);
+    return msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED') || msg.includes('Quota exceeded');
+  };
+
   const generationPromise = (async (): Promise<Buffer | null> => {
     try {
-      const response = await ai.models.generateContent({
-        model: 'gemini-3.8-flash-lite-tts',
-        contents: [
-          {
-            role: 'user',
-            parts: [
-              {
-                text: cleanText,
-                speechMetadata: {
-                  style: `Deep, bold, authoritative, calm Indian male television quiz show anchor reading clearly and unhurriedly in ${languageName}.`,
+      return await runQueued(async () => {
+        for (const modelName of TTS_MODELS) {
+          const maxAttempts = 2;
+          for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+            try {
+              const response = await ttsAi.models.generateContent({
+                model: modelName,
+                contents: [
+                  {
+                    role: 'user',
+                    parts: [
+                      {
+                        text: cleanText,
+                        speechMetadata: {
+                          style: `Strictly single consistent speaker: deep, bold, authoritative baritone adult Indian male television quiz show anchor; maintain identical steady low pitch, timbre, and calm measured broadcast cadence across every clip; speak exclusively in ${languageName}.`,
+                        },
+                      },
+                    ],
+                  },
+                ],
+                config: {
+                  responseModalities: ['AUDIO'],
+                  seed: 42,
+                  speechConfig: {
+                    voiceConfig: {
+                      prebuiltVoiceConfig: {
+                        voiceName: VOICE_NAME,
+                      },
+                    },
+                  },
                 },
-              },
-            ],
-          },
-        ],
-        config: {
-          responseModalities: ['AUDIO'],
-          speechConfig: {
-            voiceConfig: {
-              prebuiltVoiceConfig: {
-                voiceName: VOICE_NAME,
-              },
-            },
-          },
-        },
-      });
+              });
 
-      const b64 = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
-      if (!b64) return null;
+              const b64 = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+              if (!b64) {
+                lastTtsError = `empty_audio(${modelName}): finishReason=${response.candidates?.[0]?.finishReason || 'unknown'}`;
+                if (attempt < maxAttempts) {
+                  await new Promise((r) => setTimeout(r, attempt * 350));
+                  continue;
+                }
+                break;
+              }
 
-      const audioBuffer = Buffer.from(b64, 'base64');
-      setMemoryTtsCache(cacheKey, audioBuffer);
-      await writePersistentTtsCache({
-        cacheKey,
-        lang: params.lang,
-        cleanText,
-        audioBuffer,
+              const audioBuffer = Buffer.from(b64, 'base64');
+              if (audioBuffer.byteLength < 1000) {
+                lastTtsError = `tiny_audio(${modelName}): ${audioBuffer.byteLength} bytes`;
+                if (attempt < maxAttempts) {
+                  await new Promise((r) => setTimeout(r, attempt * 350));
+                  continue;
+                }
+                break;
+              }
+
+              lastTtsError = '';
+              setMemoryTtsCache(cacheKey, audioBuffer);
+              await writePersistentTtsCache({
+                cacheKey,
+                lang: params.lang,
+                cleanText,
+                audioBuffer,
+              });
+              return audioBuffer;
+            } catch (err) {
+              lastTtsError = err instanceof Error ? err.message : String(err);
+              console.warn(`[Gemini TTS:${modelName}] Attempt ${attempt}/${maxAttempts} failed:`, err);
+              // On 429 quota/rate error, immediately switch to fallback TTS model instead of burning retries
+              if (isQuotaOrRateLimit(err)) {
+                break;
+              }
+              if (attempt < maxAttempts) {
+                await new Promise((r) => setTimeout(r, attempt * 400));
+              }
+            }
+          }
+        }
+        return null;
       });
-      return audioBuffer;
-    } catch (err) {
-      console.warn('[Gemini TTS] Synthesis failed:', err);
-      return null;
     } finally {
       inFlightTts.delete(cacheKey);
     }
@@ -374,26 +473,46 @@ export async function pregenerateQuestionVoices(params: {
 
   for (let i = 0; i < localized.length; i++) {
     const q = localized[i];
-    const { fullText } = buildLocalizedAnchorScript({
-      questionNumber: i + 1,
-      prompt: q.prompt,
-      options: q.options,
-      lang: params.lang,
-      introCue: params.anchorCueMode ? phrases.anchorIntro : undefined,
-      outroCue: params.anchorCueMode ? phrases.anchorTimerStart : undefined,
-    });
-
-    const result = await synthesizeMaleAnchorSpeech({
-      text: fullText,
-      lang: params.lang,
-    });
-
-    if (!result) {
-      failed += 1;
-    } else if (result.source === 'gemini') {
-      newlyGenerated += 1;
+    if (params.anchorCueMode) {
+      const parts = buildStructuredAnchorParts({
+        questionNumber: i + 1,
+        prompt: q.prompt,
+        options: q.options,
+        lang: params.lang,
+        introCue: phrases.anchorIntro,
+        outroCue: phrases.anchorTimerStart,
+      });
+      const clipTexts = [parts.numberText, parts.mainBodyText].filter(Boolean);
+      let anyGenerated = false;
+      let anyFailed = false;
+      for (const clipText of clipTexts) {
+        const res = await synthesizeMaleAnchorSpeech({ text: clipText, lang: params.lang });
+        if (!res) anyFailed = true;
+        else if (res.source === 'gemini') anyGenerated = true;
+      }
+      if (anyFailed) failed += 1;
+      else if (anyGenerated) newlyGenerated += 1;
+      else alreadyCached += 1;
     } else {
-      alreadyCached += 1;
+      const { fullText } = buildLocalizedAnchorScript({
+        questionNumber: i + 1,
+        prompt: q.prompt,
+        options: q.options,
+        lang: params.lang,
+      });
+
+      const result = await synthesizeMaleAnchorSpeech({
+        text: fullText,
+        lang: params.lang,
+      });
+
+      if (!result) {
+        failed += 1;
+      } else if (result.source === 'gemini') {
+        newlyGenerated += 1;
+      } else {
+        alreadyCached += 1;
+      }
     }
   }
 

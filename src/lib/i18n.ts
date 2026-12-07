@@ -52,7 +52,7 @@ export const SPEECH_PHRASES: Record<
     voiceOff: 'OFF',
   },
   hi: {
-    questionNo: (n) => `प्रश्न संख्या ${n}`,
+    questionNo: (n) => `सवाल नंबर ${n}`,
     optionLabel: (l) => `विकल्प ${l}`,
     anchorIntro: 'आपका सवाल है',
     anchorTimerStart: 'आपका समय शुरू होता है अब।',

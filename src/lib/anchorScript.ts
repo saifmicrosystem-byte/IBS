@@ -1,5 +1,15 @@
 import { SPEECH_PHRASES, type LangCode } from './i18n.ts';
 
+const MATH_WORDS_BY_LANG: Record<LangCode, { times: string; root: string }> = {
+  en: { times: ' times ', root: ' square root of ' },
+  hi: { times: ' गुणा ', root: ' वर्गमूल ' },
+  bn: { times: ' গুণ ', root: ' বর্গমূল ' },
+  as: { times: ' গুণ ', root: ' বৰ্গমূল ' },
+  or: { times: ' ଗୁଣନ ', root: ' ବର୍ଗମୂଳ ' },
+  ta: { times: ' பெருக்கல் ', root: ' வர்க்கமூலம் ' },
+  te: { times: ' గుణకారం ', root: ' వర్గమూలం ' },
+};
+
 export function cleanTextForSpeech(raw: string, lang: LangCode): string {
   if (lang === 'en') {
     return raw
@@ -24,16 +34,74 @@ export function cleanTextForSpeech(raw: string, lang: LangCode): string {
       .trim();
   }
 
+  const mathWords = MATH_WORDS_BY_LANG[lang] || MATH_WORDS_BY_LANG.hi;
   return raw
-    .replace(/√/g, ' root ')
+    .replace(/√/g, mathWords.root)
     .replace(/⇒/g, ', ')
     .replace(/≡/g, ' = ')
-    .replace(/×/g, ' गुणा ')
+    .replace(/×/g, mathWords.times)
     .replace(/÷/g, ' / ')
     .replace(/−/g, ' - ')
     .replace(/[_•]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+function ensureSentenceEnd(text: string, lang: LangCode): string {
+  const trimmed = text.trim();
+  if (!trimmed) return '';
+  if (/[.?!।]$/.test(trimmed)) return trimmed;
+  return lang === 'hi' || lang === 'bn' || lang === 'as' || lang === 'or'
+    ? `${trimmed}।`
+    : `${trimmed}.`;
+}
+
+export interface StructuredAnchorParts {
+  numberText: string;
+  questionText: string;
+  optionsAndTimerText: string;
+  mainBodyText: string;
+  questionRatio: number;
+  fullText: string;
+}
+
+export function buildStructuredAnchorParts(params: {
+  questionNumber: number;
+  prompt: string;
+  options: string[];
+  lang: LangCode;
+  introCue?: string;
+  outroCue?: string;
+}): StructuredAnchorParts {
+  const phrases = SPEECH_PHRASES[params.lang] || SPEECH_PHRASES.hi;
+  const cleanedPrompt = cleanTextForSpeech(params.prompt, params.lang);
+  const numberText = ensureSentenceEnd(phrases.questionNo(params.questionNumber), params.lang);
+  const promptOnce = ensureSentenceEnd(cleanedPrompt, params.lang);
+  const questionText = `${promptOnce} ${promptOnce}`.trim();
+
+  const optionParts = params.options.map((opt, idx) =>
+    ensureSentenceEnd(
+      `${phrases.optionLabel(String.fromCharCode(65 + idx))}, ${cleanTextForSpeech(opt, params.lang)}`,
+      params.lang
+    )
+  );
+  const outro = params.outroCue ? ensureSentenceEnd(params.outroCue, params.lang) : '';
+  const optionsAndTimerText = [...optionParts, outro].filter(Boolean).join(' ');
+  const mainBodyText = [questionText, optionsAndTimerText].filter(Boolean).join(' ... ');
+  const questionRatio =
+    mainBodyText.length > 0
+      ? Math.max(0.18, Math.min(0.75, questionText.length / mainBodyText.length))
+      : 0.45;
+  const fullText = [numberText, mainBodyText].filter(Boolean).join(' ');
+
+  return {
+    numberText,
+    questionText,
+    optionsAndTimerText,
+    mainBodyText,
+    questionRatio,
+    fullText,
+  };
 }
 
 export function buildLocalizedAnchorScript(params: {
@@ -44,22 +112,36 @@ export function buildLocalizedAnchorScript(params: {
   introCue?: string;
   outroCue?: string;
 }): { fullText: string; segments: Array<{ text: string; pauseAfterMs: number }> } {
-  const phrases = SPEECH_PHRASES[params.lang] || SPEECH_PHRASES.en;
+  const phrases = SPEECH_PHRASES[params.lang] || SPEECH_PHRASES.hi;
   const cleanedPrompt = cleanTextForSpeech(params.prompt, params.lang);
   const segments: Array<{ text: string; pauseAfterMs: number }> = [];
 
   if (params.introCue && params.outroCue) {
-    // KBC Anchor Stage Flow: Read ONLY the question TWICE while options stay hidden, then cue timer start
+    // KBC Anchor Stage Flow: Question Number -> 2s pause -> question x2 -> options A-D -> timer cue
     segments.push({
-      text: `${params.introCue}... ${cleanedPrompt}`,
-      pauseAfterMs: 520,
+      text: ensureSentenceEnd(phrases.questionNo(params.questionNumber), params.lang),
+      pauseAfterMs: 2000,
     });
     segments.push({
-      text: cleanedPrompt,
-      pauseAfterMs: 420,
+      text: ensureSentenceEnd(cleanedPrompt, params.lang),
+      pauseAfterMs: 360,
     });
     segments.push({
-      text: params.outroCue,
+      text: ensureSentenceEnd(cleanedPrompt, params.lang),
+      pauseAfterMs: 380,
+    });
+    params.options.forEach((opt, idx) => {
+      const isLastOpt = idx === params.options.length - 1;
+      segments.push({
+        text: ensureSentenceEnd(
+          `${phrases.optionLabel(String.fromCharCode(65 + idx))}: ${cleanTextForSpeech(opt, params.lang)}`,
+          params.lang
+        ),
+        pauseAfterMs: isLastOpt ? 300 : 220,
+      });
+    });
+    segments.push({
+      text: ensureSentenceEnd(params.outroCue, params.lang),
       pauseAfterMs: 60,
     });
   } else {
@@ -70,7 +152,11 @@ export function buildLocalizedAnchorScript(params: {
       });
     } else {
       segments.push({
-        text: `${phrases.questionNo(params.questionNumber)}... ${cleanedPrompt}`,
+        text: ensureSentenceEnd(phrases.questionNo(params.questionNumber), params.lang),
+        pauseAfterMs: 2000,
+      });
+      segments.push({
+        text: ensureSentenceEnd(cleanedPrompt, params.lang),
         pauseAfterMs: 360,
       });
     }
@@ -78,14 +164,17 @@ export function buildLocalizedAnchorScript(params: {
     params.options.forEach((opt, idx) => {
       const isLastOpt = idx === params.options.length - 1;
       segments.push({
-        text: `${phrases.optionLabel(String.fromCharCode(65 + idx))}... ${cleanTextForSpeech(opt, params.lang)}`,
+        text: ensureSentenceEnd(
+          `${phrases.optionLabel(String.fromCharCode(65 + idx))}: ${cleanTextForSpeech(opt, params.lang)}`,
+          params.lang
+        ),
         pauseAfterMs: isLastOpt ? (params.outroCue ? 280 : 0) : 210,
       });
     });
 
     if (params.outroCue) {
       segments.push({
-        text: params.outroCue,
+        text: ensureSentenceEnd(params.outroCue, params.lang),
         pauseAfterMs: 120,
       });
     }
@@ -94,7 +183,6 @@ export function buildLocalizedAnchorScript(params: {
   const fullText = segments
     .map((s) => s.text.trim())
     .filter(Boolean)
-    .map((seg) => (/[.?!।]$/.test(seg) ? seg : `${seg}.`))
     .join(' ');
   return { fullText, segments };
 }

@@ -26,6 +26,7 @@ import {
   STAGE_I18N,
   type LangCode,
 } from '../lib/i18n';
+import { getReferralLevelTitle } from '../lib/referralLevels';
 import type { AppView, Contest, PlatformStats, UserProfile } from '../types';
 
 interface OverviewPageProps {
@@ -652,11 +653,11 @@ export function OverviewPage({
                   onClick={handleReferBadgeClick}
                   className={`ibs-ref-winbox ${tier.borderCls} p-2 sm:p-3 text-left space-y-1.5 hover:brightness-110 transition-all cursor-pointer`}
                 >
-                  <div className="flex items-baseline justify-between gap-1">
-                    <span className={`text-[10px] sm:text-xs font-bold ${tier.textCls} whitespace-nowrap`}>
-                      Level {tier.level}
+                  <div className="flex items-start justify-between gap-1">
+                    <span className={`text-[10px] sm:text-xs font-bold ${tier.textCls} leading-tight`}>
+                      {getReferralLevelTitle(tier.level)}
                     </span>
-                    <span className="text-[10px] sm:text-xs font-semibold text-white/75 tabular-nums whitespace-nowrap">
+                    <span className="text-[10px] sm:text-xs font-semibold text-white/75 tabular-nums whitespace-nowrap shrink-0">
                       ₹{tier.pct}/₹100
                     </span>
                   </div>
@@ -677,7 +678,7 @@ export function OverviewPage({
                   </svg>
 
                   <p className="text-[9.5px] sm:text-[11px] font-medium text-[#cbd5ff] truncate">
-                    {tier.label}
+                    Level {tier.level} · {tier.label}
                   </p>
                 </button>
               );
@@ -796,8 +797,8 @@ export function OverviewPage({
                   >
                     Refer &amp; Earn Invite Link
                   </h3>
-                  <p className="text-xs text-[#cbd5ff] truncate">
-                    Level 1: {tier1Pct}% · Level 2: {tier2Pct}% · Level 3: {tier3Pct}%
+                  <p className="text-[11px] text-[#cbd5ff] leading-snug">
+                    {getReferralLevelTitle(1)}: {tier1Pct}% · {getReferralLevelTitle(2)}: {tier2Pct}% · {getReferralLevelTitle(3)}: {tier3Pct}%
                   </p>
                 </div>
               </div>

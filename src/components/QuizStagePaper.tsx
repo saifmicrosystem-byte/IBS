@@ -23,7 +23,12 @@ import {
   unlockStageAudio,
   type StageTierTheme,
 } from './StageEmblem';
-import { primeMaleSpeech, speakQuestionAndOptionsMale, stopSpeechReader } from '../lib/speechReader';
+import {
+  prefetchAnchorSpeech,
+  primeMaleSpeech,
+  speakQuestionAndOptionsMale,
+  stopSpeechReader,
+} from '../lib/speechReader';
 import { LANG_LABELS, SPEECH_PHRASES, type LangCode } from '../lib/i18n';
 import type { QuizQuestion } from '../types';
 
@@ -73,6 +78,7 @@ interface QuizStagePaperProps {
   revealedInfo?: { questionId: string; isCorrect: boolean; correctOptionIndex: number; explanation?: string } | null;
   lockSelectionOnPick?: boolean;
   paused?: boolean;
+  translatingLang?: boolean;
   onAnchorSpeechFinished?: () => void;
   onSelectOption: (questionId: string, optionIdx: number) => void;
   onGoToQuestion: (index: number) => void;
@@ -220,6 +226,7 @@ export function QuizStagePaper({
   revealedInfo = null,
   lockSelectionOnPick = false,
   paused = false,
+  translatingLang = false,
   onAnchorSpeechFinished,
   onSelectOption,
   onGoToQuestion,
@@ -239,6 +246,7 @@ export function QuizStagePaper({
   const [userAnswerMsMap, setUserAnswerMsMap] = useState<Record<string, number>>({});
   const [introMusicPlaying, setIntroMusicPlaying] = useState(false);
   const [stingerPlaying, setStingerPlaying] = useState(false);
+  const [optionsVisibleInSpeech, setOptionsVisibleInSpeech] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const elapsedAccumRef = useRef(0);
   const lastTickPerfRef = useRef(0);
@@ -424,18 +432,21 @@ export function QuizStagePaper({
       if (anchorPhase !== 'speaking' || !activeQ) {
         setIntroMusicPlaying(false);
         setStingerPlaying(false);
+        setOptionsVisibleInSpeech(anchorPhase !== 'speaking');
         stopSpeechReader();
         return;
       }
-      if (paused || cameraPaused) {
+      if (paused || cameraPaused || translatingLang) {
         setIntroMusicPlaying(false);
         setStingerPlaying(false);
+        setOptionsVisibleInSpeech(false);
         stopSpeechReader();
         return;
       }
       if (!voiceEnabled || !soundEnabled) {
         setIntroMusicPlaying(false);
         setStingerPlaying(false);
+        setOptionsVisibleInSpeech(true);
         stopSpeechReader();
         onAnchorSpeechFinished?.();
         return;
@@ -445,6 +456,17 @@ export function QuizStagePaper({
       let cancelIntro: (() => void) | null = null;
       let cancelSpeech: (() => void) | null = null;
       let cancelStinger: (() => void) | null = null;
+      setOptionsVisibleInSpeech(false);
+
+      // Prefetch current question Gemini Charon WAVs while the 6.74s intro plays
+      prefetchAnchorSpeech({
+        questionNumber: displayQNumber,
+        prompt: activeQ.prompt,
+        options: activeQ.options,
+        lang,
+        introCue: phrases.anchorIntro,
+        outroCue: phrases.anchorTimerStart,
+      });
 
       setIntroMusicPlaying(true);
       cancelIntro = playKbcQuestionIntroMusic(soundEnabled, () => {
@@ -457,8 +479,12 @@ export function QuizStagePaper({
           lang,
           introCue: phrases.anchorIntro,
           outroCue: phrases.anchorTimerStart,
+          onOptionsStart: () => {
+            if (!effectDisposed) setOptionsVisibleInSpeech(true);
+          },
           onComplete: () => {
             if (effectDisposed) return;
+            setOptionsVisibleInSpeech(true);
             setStingerPlaying(true);
             cancelStinger = playKbcTimerStartMusic(soundEnabled, () => {
               if (effectDisposed) return;
@@ -480,7 +506,7 @@ export function QuizStagePaper({
       };
     }
 
-    if (!activeQ || paused || cameraPaused || !voiceEnabled || !soundEnabled) {
+    if (!activeQ || paused || cameraPaused || translatingLang || !voiceEnabled || !soundEnabled) {
       stopSpeechReader();
       return;
     }
@@ -501,6 +527,7 @@ export function QuizStagePaper({
     lang,
     paused,
     cameraPaused,
+    translatingLang,
     voiceEnabled,
     soundEnabled,
     phrases.anchorIntro,
@@ -1019,7 +1046,7 @@ export function QuizStagePaper({
             </p>
           </div>
 
-          {!(isStrictAnchorFlow && !isPracticeMode && anchorPhase === 'speaking') && (
+          {(!(isStrictAnchorFlow && !isPracticeMode && anchorPhase === 'speaking') || optionsVisibleInSpeech) && (
             <div className="grid grid-cols-2 gap-2.5">
               {activeQ.options.map((opt, idx) => {
                 const selected = selections[activeQ._id] === idx;

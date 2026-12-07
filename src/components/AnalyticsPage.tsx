@@ -28,6 +28,7 @@ import quizAvatar1Img from '../assets/images/quiz_avatar_1.png';
 import quizAvatar2Img from '../assets/images/quiz_avatar_2.png';
 import quizAvatar3Img from '../assets/images/quiz_avatar_3.png';
 import { api } from '../lib/api';
+import { getReferralLevelTitle } from '../lib/referralLevels';
 import type {
   AnalyticsData,
   PaymentRecord,
@@ -514,7 +515,7 @@ export function AnalyticsPage({
               {ledgerEntries.map((item) => {
                 const label =
                   item.entryType === 'referral_commission'
-                    ? `Level ${item.level} Commission (${item.percent}%)`
+                    ? `${getReferralLevelTitle(item.level)} (${item.percent}%)`
                     : item.entryType === 'rank_reward'
                     ? `Rank Reward · ${item.rankTitle || 'Milestone'}`
                     : item.entryType === 'withdrawal_request'

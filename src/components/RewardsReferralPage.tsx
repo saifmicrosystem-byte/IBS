@@ -14,6 +14,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { api } from '../lib/api';
+import { getReferralLevelTitle } from '../lib/referralLevels';
 import type { RankRewardTier, ReferralDashboardData, UserProfile } from '../types';
 
 interface RewardsReferralPageProps {
@@ -227,10 +228,16 @@ export function RewardsReferralPage({
             </span>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+          <div
+            className={`grid grid-cols-1 ${
+              activeConfig.maxLevels <= 3 ? 'sm:grid-cols-3' : 'sm:grid-cols-2 lg:grid-cols-5'
+            } gap-2.5`}
+          >
             {activeConfig.levelPercents.slice(0, activeConfig.maxLevels).map((pct, idx) => (
               <div key={idx} className="stage-subcard p-3 text-center">
-                <p className="text-[11px] font-mono text-[#b9c3ff]">Level {idx + 1}</p>
+                <p className="text-xs font-mono font-bold text-[#cbd5ff]">
+                  {getReferralLevelTitle(idx + 1)}
+                </p>
                 <p className="font-mono text-xl font-black text-[#ffd45a] tabular-nums mt-0.5">
                   {pct}%
                 </p>
@@ -521,7 +528,7 @@ export function RewardsReferralPage({
                   Your Personal Referral Code & Invite Link
                 </h2>
                 <p className="text-xs text-[#b9c3ff]">
-                  Anyone registering with your code automatically joins Level 1 of your team.
+                  Anyone registering with your code automatically joins {getReferralLevelTitle(1)} (Level 1) of your team.
                 </p>
               </div>
               {dashboard.sponsor && (
@@ -640,7 +647,7 @@ export function RewardsReferralPage({
                       : 'bg-white/10 border border-white/15 text-white hover:bg-white/15'
                   }`}
                 >
-                  L{lvl.level} ({lvl.members.length}) · {lvl.percent}%
+                  {getReferralLevelTitle(lvl.level)} ({lvl.members.length}) · {lvl.percent}%
                 </button>
               ))}
             </div>
@@ -651,7 +658,7 @@ export function RewardsReferralPage({
               if (!currentLevelData || currentLevelData.members.length === 0) {
                 return (
                   <div className="stage-subcard p-6 text-center text-xs text-[#b9c3ff]">
-                    No members at Level {activeLevelTab} yet. Share your referral link to grow your team!
+                    No members in {getReferralLevelTitle(activeLevelTab)} yet. Share your referral link to grow your team!
                   </div>
                 );
               }
@@ -668,7 +675,9 @@ export function RewardsReferralPage({
                       </div>
                       <div className="text-right font-mono tabular-nums shrink-0">
                         <p className="text-xs font-black text-[#4ade80]">₹{m.paidInr} Paid</p>
-                        <p className="text-[10px] text-[#b9c3ff]">Level {currentLevelData.level}</p>
+                        <p className="text-[10px] text-[#b9c3ff]">
+                          {getReferralLevelTitle(currentLevelData.level)}
+                        </p>
                       </div>
                     </div>
                   ))}
@@ -767,7 +776,7 @@ export function RewardsReferralPage({
                         ? `↩️ Withdrawal Refunded`
                         : row.entryType === 'admin_adjustment'
                         ? `⚙️ ${row.contestTitle || 'Admin Adjustment'}`
-                        : `Level ${row.level} Commission (${row.percent}%) · ${row.sourceUserName}`}
+                        : `${getReferralLevelTitle(row.level)} (${row.percent}%) · ${row.sourceUserName}`}
                     </p>
                     <p className="text-xs text-[#b9c3ff] truncate">{row.note}</p>
                   </div>
