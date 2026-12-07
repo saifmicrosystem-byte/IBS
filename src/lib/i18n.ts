@@ -55,7 +55,7 @@ export const SPEECH_PHRASES: Record<
     questionNo: (n) => `प्रश्न संख्या ${n}`,
     optionLabel: (l) => `विकल्प ${l}`,
     anchorIntro: 'आपका सवाल है',
-    anchorTimerStart: 'आपका समय शुरू होता है।',
+    anchorTimerStart: 'आपका समय शुरू होता है अब।',
     listenLabel: 'सुनिए...',
     lockedLabel: 'लॉक',
     correctLabel: 'सही!',

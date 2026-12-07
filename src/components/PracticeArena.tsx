@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, Infinity as InfinityIcon, RotateCcw, Zap } from 'lucide-react';
+import { ChevronDown, GraduationCap, Infinity as InfinityIcon, RotateCcw, Zap } from 'lucide-react';
 import refGlobeImg from '../assets/images/ref_globe.png';
 import refFlagHiImg from '../assets/images/ref_flag_hi.png';
 import refFlagEnImg from '../assets/images/ref_flag_en.png';
@@ -10,15 +10,25 @@ import refFeatPracticeImg from '../assets/images/ref_feat_practice.png';
 import refStatQuestionsImg from '../assets/images/ref_stat_questions.png';
 import refStatFairImg from '../assets/images/ref_stat_fair.png';
 import refTrophy1Img from '../assets/images/ref_trophy_1.png';
+import { formatAcademicSubjectKey, type AcademicSelection } from '../lib/academicCatalog';
 import { api } from '../lib/api';
 import { LANG_LABELS, STAGE_I18N, type LangCode } from '../lib/i18n';
 import { QuizStagePaper, type SideSpeedCard } from './QuizStagePaper';
 import type { QuizQuestion, QuizResult, UserProfile } from '../types';
 
+export interface AcademicLaunchRequest {
+  selection: AcademicSelection;
+  difficulty: string;
+  questionCount: number | 'unlimited';
+  nonce: number;
+}
+
 interface PracticeArenaProps {
   user: UserProfile | null;
   lang: LangCode;
   selectedState?: string;
+  academicLaunch?: AcademicLaunchRequest | null;
+  onOpenAcademic: () => void;
   onChangeLang?: (lang: LangCode) => void;
   onOpenAuth: () => void;
   onPracticeCompleted: () => void;
@@ -48,6 +58,8 @@ export function PracticeArena({
   user,
   lang,
   selectedState = '',
+  academicLaunch = null,
+  onOpenAcademic,
   onChangeLang,
   onOpenAuth,
   onPracticeCompleted,
@@ -56,6 +68,7 @@ export function PracticeArena({
 }: PracticeArenaProps) {
   const t = STAGE_I18N[lang];
   const [subject, setSubject] = useState('all');
+  const [activeAcademic, setActiveAcademic] = useState<AcademicSelection | null>(null);
   const [difficulty, setDifficulty] = useState('all');
   const [questionCount, setQuestionCount] = useState<number | 'unlimited'>('unlimited');
   const [moreLangOpen, setMoreLangOpen] = useState(false);
@@ -139,6 +152,15 @@ export function PracticeArena({
         count: UNLIMITED_BATCH_SIZE,
         excludeIds: recentIds,
         lang,
+        ...(activeAcademic
+          ? {
+              academic: {
+                classLevel: activeAcademic.classLevel,
+                board: activeAcademic.board,
+                subject: activeAcademic.subject,
+              },
+            }
+          : {}),
       });
       if (data.questions.length > 0) {
         setQuestions((prev) => [...prev, ...data.questions]);
@@ -149,7 +171,7 @@ export function PracticeArena({
     } finally {
       fetchingBatchRef.current = false;
     }
-  }, [subject, difficulty, lang]);
+  }, [subject, difficulty, lang, activeAcademic]);
 
   // Pre-fetch next batch in background whenever user approaches the end of buffered questions
   useEffect(() => {
@@ -235,20 +257,45 @@ export function PracticeArena({
     }
   }
 
-  async function startPractice() {
+  async function launchPracticeSession(overrides?: {
+    nextSubject?: string;
+    nextAcademic?: AcademicSelection | null;
+    nextDifficulty?: string;
+    nextQuestionCount?: number | 'unlimited';
+  }) {
+    const useSubject = overrides?.nextSubject ?? subject;
+    const useAcademic = overrides?.nextAcademic !== undefined ? overrides.nextAcademic : activeAcademic;
+    const useDifficulty = overrides?.nextDifficulty ?? difficulty;
+    const useCount = overrides?.nextQuestionCount ?? questionCount;
+    const useUnlimited = useCount === 'unlimited';
+
     setError('');
     setLoading(true);
     if (revealAdvanceTimerRef.current) window.clearTimeout(revealAdvanceTimerRef.current);
     revealInFlightRef.current = false;
 
     try {
-      const initialCount = isUnlimited ? UNLIMITED_BATCH_SIZE : questionCount;
+      const initialCount = useUnlimited ? UNLIMITED_BATCH_SIZE : useCount;
       const [data] = await Promise.all([
-        api.practice.start({ subject, difficulty, count: initialCount, lang }),
+        api.practice.start({
+          subject: useSubject,
+          difficulty: useDifficulty,
+          count: initialCount,
+          lang,
+          ...(useAcademic
+            ? {
+                academic: {
+                  classLevel: useAcademic.classLevel,
+                  board: useAcademic.board,
+                  subject: useAcademic.subject,
+                },
+              }
+            : {}),
+        }),
         loadSideCards(),
       ]);
       if (data.questions.length === 0) {
-        setError('No practice questions matched this filter. Try All Subjects.');
+        setError('No practice questions matched this filter. Try Mixed difficulty or another subject.');
         return;
       }
       loadedLangRef.current = lang;
@@ -271,6 +318,32 @@ export function PracticeArena({
       setLoading(false);
     }
   }
+
+  async function startPractice() {
+    await launchPracticeSession();
+  }
+
+  const lastLaunchNonceRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!academicLaunch || academicLaunch.nonce === lastLaunchNonceRef.current) return;
+    lastLaunchNonceRef.current = academicLaunch.nonce;
+    const formattedKey = formatAcademicSubjectKey(
+      academicLaunch.selection.classLevel,
+      academicLaunch.selection.boardLabel,
+      academicLaunch.selection.subject
+    );
+    setActiveAcademic(academicLaunch.selection);
+    setSubject(formattedKey);
+    setDifficulty(academicLaunch.difficulty);
+    setQuestionCount(academicLaunch.questionCount);
+    void launchPracticeSession({
+      nextSubject: formattedKey,
+      nextAcademic: academicLaunch.selection,
+      nextDifficulty: academicLaunch.difficulty,
+      nextQuestionCount: academicLaunch.questionCount,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [academicLaunch?.nonce]);
 
   function selectPracticeOption(_qId: string, optionIdx: number) {
     if (anchorPhase !== 'answering' || slotSelections[currentIdx] !== undefined) return;
@@ -373,7 +446,7 @@ export function PracticeArena({
     return (
       <QuizStagePaper
         tier="t0"
-        title="Free Practice"
+        title={activeAcademic ? subject : 'Free Practice'}
         lang={lang}
         onChangeLang={onChangeLang}
         questions={questions}
@@ -734,12 +807,15 @@ export function PracticeArena({
 
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
           {SUBJECTS.map((sub) => {
-            const active = subject === sub;
+            const active = !activeAcademic && subject === sub;
             return (
               <button
                 key={sub}
                 type="button"
-                onClick={() => setSubject(sub)}
+                onClick={() => {
+                  setActiveAcademic(null);
+                  setSubject(sub);
+                }}
                 className={`min-h-[44px] px-3 py-2 text-xs font-bold rounded-2xl border-2 transition-all whitespace-nowrap truncate ${
                   active
                     ? 'ibs-ref-join-1 border-white shadow-[0_0_16px_rgba(45,155,255,0.65)]'
@@ -750,7 +826,38 @@ export function PracticeArena({
               </button>
             );
           })}
+
+          <button
+            type="button"
+            onClick={onOpenAcademic}
+            className={`min-h-[44px] px-3 py-2 text-xs font-extrabold rounded-2xl border-2 transition-all inline-flex items-center justify-center gap-1.5 whitespace-nowrap ${
+              activeAcademic
+                ? 'ibs-ref-join-3 border-white shadow-[0_0_16px_rgba(245,158,11,0.75)]'
+                : 'bg-gradient-to-b from-[#f59e0b]/25 to-[#b45309]/25 border-[#ffd84a] text-[#ffd84a] hover:brightness-115'
+            }`}
+          >
+            <GraduationCap className="w-4 h-4 shrink-0" />
+            <span>Academic (7–12) →</span>
+          </button>
         </div>
+
+        {activeAcademic && (
+          <div className="ibs-ref-winbox border-[#f59e0b] px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="text-[#fff3c4] font-semibold truncate">
+              Active Syllabus:{' '}
+              <strong className="text-[#ffd84a]">
+                Class {activeAcademic.classLevel} · {activeAcademic.boardLabel} · {activeAcademic.subject}
+              </strong>
+            </span>
+            <button
+              type="button"
+              onClick={onOpenAcademic}
+              className="ibs-ref-pill px-2.5 py-1 text-[11px] font-bold text-[#ffd84a] hover:brightness-110 whitespace-nowrap"
+            >
+              Change Class / Board →
+            </button>
+          </div>
+        )}
       </section>
 
       {/* 4. Difficulty (Violet Theme — Contest 2) + Questions (Gold Theme — Contest 3) */}

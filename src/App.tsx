@@ -7,7 +7,8 @@ import { AuthModal } from './components/AuthModal';
 import { CameraCheckModal } from './components/CameraCheckModal';
 import { ContestPaymentPage } from './components/ContestPaymentPage';
 import { OverviewPage } from './components/OverviewPage';
-import { PracticeArena } from './components/PracticeArena';
+import { PracticeArena, type AcademicLaunchRequest } from './components/PracticeArena';
+import { AcademicPage } from './components/AcademicPage';
 import { ScholarshipContests } from './components/ScholarshipContests';
 import { LeaderboardPage } from './components/LeaderboardPage';
 import { RewardsReferralPage } from './components/RewardsReferralPage';
@@ -26,7 +27,7 @@ function checkIsAdminRoute(): boolean {
 export default function App() {
   const [isAdminRoute, setIsAdminRoute] = useState<boolean>(checkIsAdminRoute);
   const [view, setView] = useState<AppView>('overview');
-  const [lang, setLang] = useState<LangCode>('en');
+  const [lang, setLang] = useState<LangCode>('hi');
   const [selectedState, setSelectedState] = useState('');
   const [user, setUser] = useState<UserProfile | null>(null);
   const [adminUser, setAdminUser] = useState<UserProfile | null>(null);
@@ -46,6 +47,7 @@ export default function App() {
 
   const [stageActive, setStageActive] = useState(false);
   const [stageTier, setStageTier] = useState<StageTierTheme | undefined>(undefined);
+  const [academicLaunch, setAcademicLaunch] = useState<AcademicLaunchRequest | null>(null);
 
   const [wsConnected, setWsConnected] = useState(false);
   const [realtimeTick, setRealtimeTick] = useState(0);
@@ -215,6 +217,8 @@ export default function App() {
             user={user}
             lang={lang}
             selectedState={selectedState}
+            academicLaunch={academicLaunch}
+            onOpenAcademic={() => setView('academic')}
             onChangeLang={setLang}
             onOpenAuth={() => setAuthModalOpen(true)}
             onPracticeCompleted={() => {
@@ -223,6 +227,24 @@ export default function App() {
             }}
             onStageModeChange={handleStageModeChange}
             onViewLeaderboard={() => setView('leaderboard')}
+          />
+        )}
+
+        {view === 'academic' && (
+          <AcademicPage
+            lang={lang}
+            initialSelection={academicLaunch?.selection ?? null}
+            onChangeLang={setLang}
+            onBackToPractice={() => setView('practice')}
+            onStartAcademicPractice={(payload) => {
+              setAcademicLaunch({
+                selection: payload.selection,
+                difficulty: payload.difficulty,
+                questionCount: payload.questionCount,
+                nonce: Date.now(),
+              });
+              setView('practice');
+            }}
           />
         )}
 

@@ -91,7 +91,7 @@ function selectBestMaleVoiceForLang(langCode: LangCode): { voice: SpeechSynthesi
   return picked;
 }
 
-export function primeMaleSpeech(lang: LangCode = 'en'): void {
+export function primeMaleSpeech(lang: LangCode = 'hi'): void {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
   try {
     selectBestMaleVoiceForLang(lang);
@@ -140,7 +140,7 @@ export function speakQuestionAndOptionsMale(params: {
     return () => {};
   }
 
-  const lang: LangCode = params.lang ?? 'en';
+  const lang: LangCode = params.lang ?? 'hi';
   const { fullText, segments } = buildLocalizedAnchorScript({
     questionNumber: params.questionNumber,
     prompt: params.prompt,

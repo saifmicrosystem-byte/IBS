@@ -54,7 +54,7 @@ export function normalizeLangCode(raw: unknown): SupportedLangCode {
   ) {
     return raw;
   }
-  return 'en';
+  return 'hi';
 }
 
 export function computeTtsCacheKey(lang: SupportedLangCode, cleanText: string): string {

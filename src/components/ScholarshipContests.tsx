@@ -107,7 +107,7 @@ export function ScholarshipContests({
   const [currentIdx, setCurrentIdx] = useState(0);
   const [answers, setAnswers] = useState<Record<string, number>>({});
   const [remainingSec, setRemainingSec] = useState(0);
-  const [questionRemainSec, setQuestionRemainSec] = useState(24);
+  const [questionRemainSec, setQuestionRemainSec] = useState(30);
   const [preStartPhase, setPreStartPhase] = useState<'countdown' | 'opening' | 'started'>('countdown');
   const [preStartRemainSec, setPreStartRemainSec] = useState(PRE_START_COUNTDOWN_SEC);
   const [preStartSoundEnabled, setPreStartSoundEnabled] = useState(true);
@@ -211,10 +211,7 @@ export function ScholarshipContests({
           ),
         }));
 
-        const perQuestionSec = Math.max(
-          24,
-          Math.round((data.contest.durationMinutes * 60) / Math.max(1, data.questions.length))
-        );
+        const perQuestionSec = 30;
 
         setCameraStream(streamToUse);
         setSideCards(batchPeers.length > 0 ? [...batchPeers, ...leaderboardPeers].slice(0, 10) : leaderboardPeers);
@@ -1246,7 +1243,7 @@ export function ScholarshipContests({
             <div className="space-y-3">
               <div className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[#1faa59]/20 border border-[#4ade80]/70 text-xs font-mono font-bold text-[#4ade80] flex items-center justify-center gap-2">
                 <ShieldCheck className="w-4 h-4 shrink-0" />
-                <span>Admin Approved · Official ₹{contest.entryFeeInr} Entry Active</span>
+                <span>Admin Approved · Official ₹{contest.entryFeeInr} Exam Fee Active</span>
               </div>
 
               {contest.hasSubmitted ? (

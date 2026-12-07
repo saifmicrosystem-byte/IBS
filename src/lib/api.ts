@@ -141,11 +141,25 @@ export const api = {
   },
 
   practice: {
-    start(payload: { subject: string; difficulty: string; count: number; excludeIds?: string[]; lang?: LangCode }) {
-      return request<{ questions: QuizQuestion[]; totalAvailable: number; lang?: LangCode }>('/api/practice/start', {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      });
+    start(payload: {
+      subject: string;
+      difficulty: string;
+      count: number;
+      excludeIds?: string[];
+      lang?: LangCode;
+      academic?: {
+        classLevel: 7 | 8 | 9 | 10 | 11 | 12;
+        board: 'NCERT' | 'CBSE' | 'ICSE_ISC' | 'STATE_BOARD';
+        subject: string;
+      };
+    }) {
+      return request<{ questions: QuizQuestion[]; totalAvailable: number; subjectKey?: string; lang?: LangCode }>(
+        '/api/practice/start',
+        {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        }
+      );
     },
     checkQuestion(payload: { questionId: string; selectedOptionIndex: number | null; lang?: LangCode }) {
       return request<{ questionId: string; isCorrect: boolean; correctOptionIndex: number; explanation: string }>(
@@ -201,7 +215,7 @@ export const api = {
         questions: QuizQuestion[];
       }>(`/api/exams/${contestId}/start`, {
         method: 'POST',
-        body: JSON.stringify({ lang: lang ?? 'en' }),
+        body: JSON.stringify({ lang: lang ?? 'hi' }),
       });
     },
     submit(
@@ -214,7 +228,7 @@ export const api = {
         method: 'POST',
         body: JSON.stringify({
           answers,
-          lang: lang ?? 'en',
+          lang: lang ?? 'hi',
           ...(typeof elapsedMs === 'number' ? { elapsedMs } : {}),
         }),
       });

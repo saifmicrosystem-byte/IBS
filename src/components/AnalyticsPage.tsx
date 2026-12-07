@@ -769,7 +769,7 @@ export function AnalyticsPage({
 
             {orders.length === 0 ? (
               <div className="py-7 px-4 text-center text-xs sm:text-sm text-[#bfdbfe]">
-                No contest entry fee payments recorded yet.
+                No contest exam fee payments recorded yet.
               </div>
             ) : (
               <div className="divide-y divide-[#6e96ff]/35">

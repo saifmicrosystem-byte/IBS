@@ -23,6 +23,7 @@ interface NavbarProps {
 const MENU_NAV: Array<{ id: AppView; label: string }> = [
   { id: 'overview', label: 'Home' },
   { id: 'practice', label: 'Free Practice' },
+  { id: 'academic', label: 'Academic (Class 7–12)' },
   { id: 'leaderboard', label: 'Live Leaderboard' },
   { id: 'rewards', label: 'Refer & Rewards' },
   { id: 'analytics', label: 'Profile & Analytics' },
@@ -55,7 +56,7 @@ export function Navbar({
       id: 'practice',
       label: 'Practice',
       icon: refNavPracticeImg,
-      active: currentView === 'practice',
+      active: currentView === 'practice' || currentView === 'academic',
       onClick: () => onNavigate('practice'),
     },
     {
@@ -188,7 +189,7 @@ export function Navbar({
                       >
                         <p className="text-xs font-bold text-white truncate">{c.title}</p>
                         <p className="text-[11px] font-mono text-[#ffc83d] tabular-nums">
-                          Entry ₹{c.entryFeeInr} · Win ₹{c.prizePoolInr.toLocaleString('en-IN')}
+                          Exam Fee ₹{c.entryFeeInr} · Win ₹{c.prizePoolInr.toLocaleString('en-IN')}
                         </p>
                       </button>
                     ))}

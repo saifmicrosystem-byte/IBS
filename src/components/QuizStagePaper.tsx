@@ -13,7 +13,16 @@ import {
   type FastestCard,
   type RealParticipantSeed,
 } from '../lib/stageDemo';
-import { playStageTick, RotatingStageEmblem, type StageTierTheme } from './StageEmblem';
+import {
+  playKbcQuestionIntroMusic,
+  playKbcTimerStartMusic,
+  playStageTick,
+  preloadKbcAudioAssets,
+  RotatingStageEmblem,
+  startKbcCountdownClockMusic,
+  unlockStageAudio,
+  type StageTierTheme,
+} from './StageEmblem';
 import { primeMaleSpeech, speakQuestionAndOptionsMale, stopSpeechReader } from '../lib/speechReader';
 import { LANG_LABELS, SPEECH_PHRASES, type LangCode } from '../lib/i18n';
 import type { QuizQuestion } from '../types';
@@ -182,7 +191,7 @@ export async function acquireFrontCameraStream(): Promise<MediaStream> {
 export function QuizStagePaper({
   tier,
   title,
-  lang = 'en',
+  lang = 'hi',
   onChangeLang,
   questions,
   currentIdx,
@@ -228,6 +237,8 @@ export function QuizStagePaper({
   const [cameraError, setCameraError] = useState('');
   const [questionElapsedMs, setQuestionElapsedMs] = useState(0);
   const [userAnswerMsMap, setUserAnswerMsMap] = useState<Record<string, number>>({});
+  const [introMusicPlaying, setIntroMusicPlaying] = useState(false);
+  const [stingerPlaying, setStingerPlaying] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const elapsedAccumRef = useRef(0);
   const lastTickPerfRef = useRef(0);
@@ -370,12 +381,36 @@ export function QuizStagePaper({
     return () => window.clearInterval(id);
   }, [currentIdx, isClockPaused]);
 
+  const parsedTimerSec =
+    typeof timerDisplay === 'number' ? timerDisplay : parseInt(String(timerDisplay), 10);
+  const latestTimerSecRef = useRef(30);
+  if (!Number.isNaN(parsedTimerSec) && parsedTimerSec > 0) {
+    latestTimerSecRef.current = parsedTimerSec;
+  }
+
   useEffect(() => {
-    const num = typeof timerDisplay === 'number' ? timerDisplay : parseInt(String(timerDisplay), 10);
-    if (!Number.isNaN(num) && num > 0 && num <= 10 && !isClockPaused) {
-      playStageTick(num, soundEnabled);
+    if (!isPracticeMode) {
+      preloadKbcAudioAssets();
     }
-  }, [timerDisplay, soundEnabled, isClockPaused]);
+  }, [isPracticeMode]);
+
+  useEffect(() => {
+    // Paid exam uses the user's KBC ticking clock MP3; synthetic tick stays only for Practice mode
+    if (isStrictAnchorFlow && !isPracticeMode) return;
+    if (!Number.isNaN(parsedTimerSec) && parsedTimerSec > 0 && parsedTimerSec <= 10 && !isClockPaused) {
+      playStageTick(parsedTimerSec, soundEnabled);
+    }
+  }, [parsedTimerSec, soundEnabled, isClockPaused, isStrictAnchorFlow, isPracticeMode]);
+
+  // Play KBC countdown clock MP3 across the 30s answering window
+  useEffect(() => {
+    if (isPracticeMode || !isStrictAnchorFlow) return;
+    if (anchorPhase !== 'answering' || !activeQ || paused || cameraPaused || !soundEnabled) {
+      return;
+    }
+    const durSec = Math.max(1, latestTimerSecRef.current || 30);
+    return startKbcCountdownClockMusic(soundEnabled, durSec);
+  }, [isPracticeMode, isStrictAnchorFlow, anchorPhase, activeQ?._id, paused, cameraPaused, soundEnabled]);
 
   // Bold Male Anchor Voice reading Question & Options in the scholar's selected language
   const displayQNumber = isUnlimited ? currentIdx + 1 : inRoundIdx + 1;
@@ -387,28 +422,62 @@ export function QuizStagePaper({
     }
     if (isStrictAnchorFlow) {
       if (anchorPhase !== 'speaking' || !activeQ) {
+        setIntroMusicPlaying(false);
+        setStingerPlaying(false);
         stopSpeechReader();
         return;
       }
       if (paused || cameraPaused) {
+        setIntroMusicPlaying(false);
+        setStingerPlaying(false);
         stopSpeechReader();
         return;
       }
       if (!voiceEnabled || !soundEnabled) {
+        setIntroMusicPlaying(false);
+        setStingerPlaying(false);
         stopSpeechReader();
         onAnchorSpeechFinished?.();
         return;
       }
-      return speakQuestionAndOptionsMale({
-        questionNumber: displayQNumber,
-        prompt: activeQ.prompt,
-        options: activeQ.options,
-        lang,
-        introCue: phrases.anchorIntro,
-        outroCue: phrases.anchorTimerStart,
-        onComplete: onAnchorSpeechFinished,
-        enabled: true,
+      unlockStageAudio();
+      let effectDisposed = false;
+      let cancelIntro: (() => void) | null = null;
+      let cancelSpeech: (() => void) | null = null;
+      let cancelStinger: (() => void) | null = null;
+
+      setIntroMusicPlaying(true);
+      cancelIntro = playKbcQuestionIntroMusic(soundEnabled, () => {
+        if (effectDisposed) return;
+        setIntroMusicPlaying(false);
+        cancelSpeech = speakQuestionAndOptionsMale({
+          questionNumber: displayQNumber,
+          prompt: activeQ.prompt,
+          options: activeQ.options,
+          lang,
+          introCue: phrases.anchorIntro,
+          outroCue: phrases.anchorTimerStart,
+          onComplete: () => {
+            if (effectDisposed) return;
+            setStingerPlaying(true);
+            cancelStinger = playKbcTimerStartMusic(soundEnabled, () => {
+              if (effectDisposed) return;
+              setStingerPlaying(false);
+              onAnchorSpeechFinished?.();
+            });
+          },
+          enabled: true,
+        });
       });
+
+      return () => {
+        effectDisposed = true;
+        setIntroMusicPlaying(false);
+        setStingerPlaying(false);
+        cancelIntro?.();
+        cancelSpeech?.();
+        cancelStinger?.();
+      };
     }
 
     if (!activeQ || paused || cameraPaused || !voiceEnabled || !soundEnabled) {
@@ -575,7 +644,7 @@ export function QuizStagePaper({
         </div>
       )}
 
-      {/* 2. UNIFIED KBC STUDIO STAGE FOR ALL PACKAGES (Free Practice, ₹25, ₹50, ₹100) */}
+      {/* 2. UNIFIED KBC STUDIO STAGE FOR ALL PACKAGES (Free Practice, ₹30, ₹50, ₹100) */}
       <div className="relative flex-1 flex flex-col justify-between px-2 sm:px-4 py-2 space-y-2.5 overflow-hidden">
         <div aria-hidden="true" className="ibs-kbc-bg" />
         {/* 3-Column Top Arena: TOP 1-5 | Rotating Circular IBS Logo + Stopwatch | TOP 6-10 */}
@@ -643,7 +712,13 @@ export function QuizStagePaper({
 
             <div className="mt-1.5 px-3 py-1 rounded-full bg-[#060e38]/90 border border-[#f5c542]/75 shadow-[0_0_12px_rgba(245,197,66,0.3)] inline-flex items-center gap-1.5 font-mono text-[11px] font-extrabold tabular-nums">
               {isStrictAnchorFlow && anchorPhase === 'speaking' ? (
-                <span style={{ color: tierAccentHex }}>🎙 {phrases.listenLabel}</span>
+                introMusicPlaying ? (
+                  <span className="text-[#ffd45a] animate-pulse">🎺 ...</span>
+                ) : stingerPlaying ? (
+                  <span className="text-[#ffd45a] animate-pulse">🔔 ⏱ ...</span>
+                ) : (
+                  <span style={{ color: tierAccentHex }}>🎙 {phrases.listenLabel}</span>
+                )
               ) : isStrictAnchorFlow && anchorPhase === 'revealing' && revealedInfo ? (
                 <span className={revealedInfo.isCorrect ? 'text-[#4ade80]' : 'text-[#ff7b8a]'}>
                   {revealedInfo.isCorrect ? `✓ ${phrases.correctLabel}` : `✕ ${phrases.wrongLabel}`}
@@ -821,7 +896,9 @@ export function QuizStagePaper({
                   <button
                     type="button"
                     onClick={() => {
-                      setSoundEnabled((s) => !s);
+                      const next = !soundEnabled;
+                      setSoundEnabled(next);
+                      if (next) unlockStageAudio();
                       setMenuOpen(false);
                     }}
                     className="w-full flex items-center justify-between px-2.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white font-semibold"
@@ -835,7 +912,10 @@ export function QuizStagePaper({
                       onClick={() => {
                         const next = !voiceEnabled;
                         setVoiceEnabled(next);
-                        if (next) primeMaleSpeech(lang);
+                        if (next) {
+                          unlockStageAudio();
+                          primeMaleSpeech(lang);
+                        }
                         setMenuOpen(false);
                       }}
                       className="w-full flex items-center justify-between px-2.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white font-semibold"
@@ -939,65 +1019,67 @@ export function QuizStagePaper({
             </p>
           </div>
 
-          <div className="grid grid-cols-2 gap-2.5">
-            {activeQ.options.map((opt, idx) => {
-              const selected = selections[activeQ._id] === idx;
-              const isRevealed = Boolean(revealedInfo && revealedInfo.questionId === activeQ._id);
-              const isCorrectOpt = isRevealed && revealedInfo!.correctOptionIndex === idx;
-              const isWrongPicked = isRevealed && selected && revealedInfo!.correctOptionIndex !== idx;
-              const isLocked =
-                isStrictAnchorFlow &&
-                (anchorPhase !== 'answering' ||
-                  (lockSelectionOnPick && selections[activeQ._id] !== undefined) ||
-                  isRevealed);
+          {!(isStrictAnchorFlow && !isPracticeMode && anchorPhase === 'speaking') && (
+            <div className="grid grid-cols-2 gap-2.5">
+              {activeQ.options.map((opt, idx) => {
+                const selected = selections[activeQ._id] === idx;
+                const isRevealed = Boolean(revealedInfo && revealedInfo.questionId === activeQ._id);
+                const isCorrectOpt = isRevealed && revealedInfo!.correctOptionIndex === idx;
+                const isWrongPicked = isRevealed && selected && revealedInfo!.correctOptionIndex !== idx;
+                const isLocked =
+                  isStrictAnchorFlow &&
+                  (anchorPhase !== 'answering' ||
+                    (lockSelectionOnPick && selections[activeQ._id] !== undefined) ||
+                    isRevealed);
 
-              const stateCls = isRevealed
-                ? isCorrectOpt
-                  ? 'ok'
-                  : isWrongPicked
-                  ? 'bad'
-                  : ''
-                : selected
-                ? 'sel'
-                : '';
+                const stateCls = isRevealed
+                  ? isCorrectOpt
+                    ? 'ok'
+                    : isWrongPicked
+                    ? 'bad'
+                    : ''
+                  : selected
+                  ? 'sel'
+                  : '';
 
-              return (
-                <button
-                  key={idx}
-                  type="button"
-                  disabled={isLocked}
-                  onClick={() => {
-                    if (!isLocked) handleSelectOption(activeQ._id, idx);
-                  }}
-                  className={`hx-o ${stateCls} px-3.5 sm:px-4 py-3 min-h-[54px] flex items-center gap-2 text-left transition-transform ${
-                    isLocked ? 'cursor-default' : 'active:scale-[0.99]'
-                  }`}
-                >
-                  <span className="hx-badge w-7 h-7 shrink-0 flex items-center justify-center text-[11px]">
-                    {String.fromCharCode(65 + idx)}:
-                  </span>
-                  <span className="text-xs sm:text-sm font-bold text-white leading-snug flex-1">
-                    {opt}
-                  </span>
-                  {isCorrectOpt && (
-                    <span className="text-xs font-black text-[#bbf7d0] shrink-0">✓</span>
-                  )}
-                  {isWrongPicked && (
-                    <span className="text-xs font-black text-[#fecaca] shrink-0">✕</span>
-                  )}
-                  {!isRevealed && selected && lockSelectionOnPick && (
-                    <span className="text-[11px] font-black text-[#fef08a] shrink-0" aria-label={phrases.lockedLabel}>
-                      🔒
+                return (
+                  <button
+                    key={idx}
+                    type="button"
+                    disabled={isLocked}
+                    onClick={() => {
+                      if (!isLocked) handleSelectOption(activeQ._id, idx);
+                    }}
+                    className={`hx-o ${stateCls} px-3.5 sm:px-4 py-3 min-h-[54px] flex items-center gap-2 text-left transition-transform ${
+                      isLocked ? 'cursor-default' : 'active:scale-[0.99]'
+                    }`}
+                  >
+                    <span className="hx-badge w-7 h-7 shrink-0 flex items-center justify-center text-[11px]">
+                      {String.fromCharCode(65 + idx)}:
                     </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
+                    <span className="text-xs sm:text-sm font-bold text-white leading-snug flex-1">
+                      {opt}
+                    </span>
+                    {isCorrectOpt && (
+                      <span className="text-xs font-black text-[#bbf7d0] shrink-0">✓</span>
+                    )}
+                    {isWrongPicked && (
+                      <span className="text-xs font-black text-[#fecaca] shrink-0">✕</span>
+                    )}
+                    {!isRevealed && selected && lockSelectionOnPick && (
+                      <span className="text-[11px] font-black text-[#fef08a] shrink-0" aria-label={phrases.lockedLabel}>
+                        🔒
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
       </div>
 
-      {/* Error & Practice Instant Solution Card below the 1086 Stage */}
+      {/* Error & Practice Instant Solution Card below the Stage */}
       {error && (
         <div className="mx-2 mt-2 p-2.5 rounded-xl bg-[#e03144]/85 text-xs text-white font-bold text-center">
           {error}

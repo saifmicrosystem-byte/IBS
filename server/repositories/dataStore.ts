@@ -1100,7 +1100,7 @@ export const db = {
             accountNumber: '',
             ifscCode: '',
             instructions:
-              'Scan QR or copy UPI ID, complete exact entry fee payment, and enter your 12-digit UTR number for Admin verification.',
+              'Scan QR or copy UPI ID, complete exact exam fee payment, and enter your 12-digit UTR number for Admin verification.',
           })
           .returning();
         return {

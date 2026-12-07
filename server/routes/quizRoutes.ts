@@ -14,10 +14,18 @@ import {
   LEADERBOARD_BATCH_SIZE,
   reconcileContestBatchesAndQualifiers,
 } from '../services/batchLeaderboardService.js';
+import { getOrPopulateAcademicQuestions } from '../services/academicQuestionService.js';
+import type { AcademicBoardId, AcademicClassLevel } from '../../src/lib/academicCatalog.js';
 
 const router = Router();
 
-const langSchema = z.enum(['en', 'hi', 'bn', 'as', 'or', 'ta', 'te']).optional().default('en');
+const langSchema = z.enum(['en', 'hi', 'bn', 'as', 'or', 'ta', 'te']).optional().default('hi');
+
+const academicFilterSchema = z.object({
+  classLevel: z.number().int().min(7).max(12),
+  board: z.enum(['NCERT', 'CBSE', 'ICSE_ISC', 'STATE_BOARD']),
+  subject: z.string().trim().min(1).max(120),
+});
 
 const practiceStartSchema = z.object({
   subject: z.string().trim().default('all'),
@@ -25,6 +33,7 @@ const practiceStartSchema = z.object({
   count: z.number().int().min(3).max(50).default(15),
   excludeIds: z.array(z.string()).max(200).optional(),
   lang: langSchema,
+  academic: academicFilterSchema.optional(),
 });
 
 const answerInputSchema = z.object({
@@ -56,11 +65,26 @@ router.post('/practice/start', async (req, res) => {
       return;
     }
 
-    const pool = await db.questions.find({
-      subject: parsed.data.subject,
-      difficulty: parsed.data.difficulty,
-      mode: 'practice',
-    });
+    let pool;
+    let resolvedSubject = parsed.data.subject;
+    if (parsed.data.academic) {
+      const academicRes = await getOrPopulateAcademicQuestions({
+        classLevel: parsed.data.academic.classLevel as AcademicClassLevel,
+        board: parsed.data.academic.board as AcademicBoardId,
+        subject: parsed.data.academic.subject,
+        difficulty: parsed.data.difficulty,
+        neededCount: parsed.data.count,
+        excludeIds: parsed.data.excludeIds,
+      });
+      pool = academicRes.pool;
+      resolvedSubject = academicRes.subjectKey;
+    } else {
+      pool = await db.questions.find({
+        subject: parsed.data.subject,
+        difficulty: parsed.data.difficulty,
+        mode: 'practice',
+      });
+    }
 
     const excludeList = parsed.data.excludeIds ?? [];
     const excludeSet = new Set(excludeList);
@@ -93,7 +117,12 @@ router.post('/practice/start', async (req, res) => {
 
     const sanitized = await translateQuestionsBatch(sanitizedBase, parsed.data.lang);
 
-    res.json({ questions: sanitized, totalAvailable: pool.length, lang: parsed.data.lang });
+    res.json({
+      questions: sanitized,
+      totalAvailable: pool.length,
+      subjectKey: resolvedSubject,
+      lang: parsed.data.lang,
+    });
   } catch {
     res.status(500).json({ error: 'Failed to generate practice quiz' });
   }

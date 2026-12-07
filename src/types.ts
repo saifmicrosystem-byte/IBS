@@ -502,4 +502,12 @@ export interface AdminTransactionReportData {
   transactions: AdminTransactionReportRow[];
 }
 
-export type AppView = 'overview' | 'practice' | 'payment' | 'exam' | 'leaderboard' | 'rewards' | 'analytics';
+export type AppView =
+  | 'overview'
+  | 'practice'
+  | 'academic'
+  | 'payment'
+  | 'exam'
+  | 'leaderboard'
+  | 'rewards'
+  | 'analytics';

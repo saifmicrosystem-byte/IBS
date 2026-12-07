@@ -42,7 +42,7 @@ export function ContestPaymentPage({
     upiId: 'indianbest@upi',
     payeeName: 'Indian Best Scholarship',
     instructions:
-      'Scan QR or copy UPI ID, complete exact entry fee payment, and enter your 12-digit UTR number for Admin verification.',
+      'Scan QR or copy UPI ID, complete exact exam fee payment, and enter your 12-digit UTR number for Admin verification.',
   });
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
   const [utrNumber, setUtrNumber] = useState('');
@@ -236,7 +236,7 @@ export function ContestPaymentPage({
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1 border-t border-white/10">
           <div className="space-y-1">
             <p className="text-xs font-mono text-[#ffd45a]">
-              Scholarship Entry Checkout ·{' '}
+              Scholarship Exam Fee Checkout ·{' '}
               {(contest.roundsCount ?? 1) > 1
                 ? `${contest.roundsCount} Rounds × ${contest.questionsPerRound ?? 5} Questions`
                 : `${contest.questionCount || 5} Questions · 100-User Batch (Top 10 Next Level)`}
@@ -253,7 +253,7 @@ export function ContestPaymentPage({
           </div>
 
           <div className="stage-subcard px-4 py-3 text-left sm:text-right shrink-0">
-            <p className="text-[11px] font-mono text-[#b9c3ff]">Entry Fee</p>
+            <p className="text-[11px] font-mono text-[#b9c3ff]">Exam Fee</p>
             <p className={`font-mono text-3xl font-black tabular-nums ${feeAccent}`}>
               ₹{contest.entryFeeInr.toLocaleString('en-IN')}
             </p>
@@ -451,7 +451,7 @@ export function ContestPaymentPage({
                   </div>
                 )}
                 <div className="flex justify-between gap-2">
-                  <span className="text-[#b9c3ff]">Entry Fee</span>
+                  <span className="text-[#b9c3ff]">Exam Fee</span>
                   <span className="text-[#ffd45a] font-bold">₹{contest.entryFeeInr}</span>
                 </div>
               </div>

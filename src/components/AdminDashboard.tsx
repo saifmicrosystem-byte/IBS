@@ -748,7 +748,7 @@ export function AdminDashboard({
       t.userId,
       t.packageFeeInr,
       t.contestTitle,
-      t.isFreeTest ? 'Free Test (₹0)' : 'Paid Entry',
+      t.isFreeTest ? 'Free Test (₹0)' : 'Paid Exam Fee',
       t.amountInr,
       t.status,
       t.utrNumber,
@@ -1762,7 +1762,7 @@ export function AdminDashboard({
                   Multi-Level Referral Income Plan (Admin Controlled)
                 </h2>
                 <p className="text-xs text-[#b9c3ff]">
-                  Control total referral income levels (expandable anytime up to 50 levels) and exact % earned per paid quiz entry.
+                  Control total referral income levels (expandable anytime up to 50 levels) and exact % earned per paid exam fee.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-3 text-xs">
@@ -2449,7 +2449,7 @@ export function AdminDashboard({
                             <td className="py-2 px-2 whitespace-nowrap">
                               <span className="text-[#7dd3fc] font-bold">₹{t.packageFeeInr}</span>
                               <span className="block text-[10px] text-[#94a3b8]">
-                                {t.isFreeTest ? 'Free Test' : 'Paid Entry'}
+                                {t.isFreeTest ? 'Free Test' : 'Paid Exam Fee'}
                               </span>
                             </td>
                             <td className="py-2 px-2 whitespace-nowrap text-[#cbd5ff]">

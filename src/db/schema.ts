@@ -150,7 +150,7 @@ export const paymentSettings = pgTable('payment_settings', {
   ifscCode: text('ifsc_code').notNull().default(''),
   instructions: text('instructions')
     .notNull()
-    .default('Scan QR or copy UPI ID, complete exact entry fee payment, and enter your 12-digit UTR number for Admin verification.'),
+    .default('Scan QR or copy UPI ID, complete exact exam fee payment, and enter your 12-digit UTR number for Admin verification.'),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
 

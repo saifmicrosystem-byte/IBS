@@ -476,10 +476,10 @@ export function OverviewPage({
                 <span>Contest {slot}</span>
               </div>
 
-              {/* Entry Fee */}
+              {/* Exam Fee */}
               <div>
                 <p className="text-[10px] sm:text-xs font-semibold text-white leading-tight">
-                  Entry Fee
+                  Exam Fee
                 </p>
                 <p className="text-[24px] sm:text-[34px] font-extrabold text-white tabular-nums leading-none mt-0.5">
                   ₹{contest.entryFeeInr}
@@ -494,10 +494,10 @@ export function OverviewPage({
                 className="h-[42px] sm:h-[58px] w-auto object-contain"
               />
 
-              {/* Dark Inset Winning Amount Box */}
+              {/* Dark Inset Scholarship Box */}
               <div className={`ibs-ref-winbox ${winBorderCls} w-full px-1.5 sm:px-2.5 py-1.5 sm:py-2`}>
                 <p className="text-[9.5px] sm:text-xs font-semibold text-white leading-tight">
-                  Winning Amount
+                  Scholarship
                 </p>
                 <p className="text-[14px] sm:text-[22px] font-extrabold text-[#fff3c4] tabular-nums leading-tight mt-0.5 truncate">
                   ₹{contest.prizePoolInr.toLocaleString('en-IN')}

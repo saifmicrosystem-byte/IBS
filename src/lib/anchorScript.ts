@@ -45,35 +45,56 @@ export function buildLocalizedAnchorScript(params: {
   outroCue?: string;
 }): { fullText: string; segments: Array<{ text: string; pauseAfterMs: number }> } {
   const phrases = SPEECH_PHRASES[params.lang] || SPEECH_PHRASES.en;
+  const cleanedPrompt = cleanTextForSpeech(params.prompt, params.lang);
   const segments: Array<{ text: string; pauseAfterMs: number }> = [];
 
-  if (params.introCue) {
+  if (params.introCue && params.outroCue) {
+    // KBC Anchor Stage Flow: Read ONLY the question TWICE while options stay hidden, then cue timer start
     segments.push({
-      text: `${params.introCue}... ${cleanTextForSpeech(params.prompt, params.lang)}`,
-      pauseAfterMs: 380,
+      text: `${params.introCue}... ${cleanedPrompt}`,
+      pauseAfterMs: 520,
     });
-  } else {
     segments.push({
-      text: `${phrases.questionNo(params.questionNumber)}... ${cleanTextForSpeech(params.prompt, params.lang)}`,
-      pauseAfterMs: 360,
+      text: cleanedPrompt,
+      pauseAfterMs: 420,
     });
-  }
-
-  params.options.forEach((opt, idx) => {
-    const isLastOpt = idx === params.options.length - 1;
-    segments.push({
-      text: `${phrases.optionLabel(String.fromCharCode(65 + idx))}... ${cleanTextForSpeech(opt, params.lang)}`,
-      pauseAfterMs: isLastOpt ? (params.outroCue ? 280 : 0) : 210,
-    });
-  });
-
-  if (params.outroCue) {
     segments.push({
       text: params.outroCue,
-      pauseAfterMs: 120,
+      pauseAfterMs: 60,
     });
+  } else {
+    if (params.introCue) {
+      segments.push({
+        text: `${params.introCue}... ${cleanedPrompt}`,
+        pauseAfterMs: 380,
+      });
+    } else {
+      segments.push({
+        text: `${phrases.questionNo(params.questionNumber)}... ${cleanedPrompt}`,
+        pauseAfterMs: 360,
+      });
+    }
+
+    params.options.forEach((opt, idx) => {
+      const isLastOpt = idx === params.options.length - 1;
+      segments.push({
+        text: `${phrases.optionLabel(String.fromCharCode(65 + idx))}... ${cleanTextForSpeech(opt, params.lang)}`,
+        pauseAfterMs: isLastOpt ? (params.outroCue ? 280 : 0) : 210,
+      });
+    });
+
+    if (params.outroCue) {
+      segments.push({
+        text: params.outroCue,
+        pauseAfterMs: 120,
+      });
+    }
   }
 
-  const fullText = segments.map((s) => s.text).join('. ');
+  const fullText = segments
+    .map((s) => s.text.trim())
+    .filter(Boolean)
+    .map((seg) => (/[.?!।]$/.test(seg) ? seg : `${seg}.`))
+    .join(' ');
   return { fullText, segments };
 }
