@@ -5,6 +5,7 @@ import { AuthenticatedRequest, optionalAuth, requireAuth, sanitizeInput } from '
 import { realtimeHub } from '../services/realtimeService.js';
 import {
   getLastTtsError,
+  hasInstantQuestionTranslation,
   normalizeLangCode,
   synthesizeMaleAnchorSpeech,
   translateQuestionsBatch,
@@ -118,8 +119,51 @@ router.post('/practice/start', async (req, res) => {
 
     const sanitized = await translateQuestionsBatch(sanitizedBase, parsed.data.lang);
 
+    // If general practice (not a specific Academic syllabus) has items that failed translation due to API quota,
+    // replace any untranslated items with questions that DO have verified translations for parsed.data.lang
+    let finalQuestions = sanitized;
+    if (!parsed.data.academic) {
+      const targetIsEn = parsed.data.lang === 'en';
+      const matchesTargetScript = (q: { prompt: string }) =>
+        targetIsEn ? !/[\u0900-\u0DFF]/.test(q.prompt) : /[\u0900-\u0DFF]/.test(q.prompt);
+
+      const mismatchedCount = sanitized.filter((q) => !matchesTargetScript(q)).length;
+      if (mismatchedCount > 0) {
+        const instantCandidates = pool.filter(
+          (q) =>
+            hasInstantQuestionTranslation(q.prompt, parsed.data.lang) &&
+            !selected.some((s) => s._id === q._id)
+        );
+        if (instantCandidates.length > 0) {
+          const fallbackPool = await translateQuestionsBatch(
+            instantCandidates
+              .sort(() => Math.random() - 0.5)
+              .slice(0, mismatchedCount)
+              .map((q) => ({
+                _id: q._id,
+                prompt: q.prompt,
+                options: q.options,
+                subject: q.subject,
+                topic: q.topic,
+                difficulty: q.difficulty,
+                marks: q.marks,
+                negativeMarks: 0,
+              })),
+            parsed.data.lang,
+            { skipRemoteLlm: true }
+          );
+          let fbIdx = 0;
+          finalQuestions = sanitized.map((q) => {
+            if (matchesTargetScript(q)) return q;
+            const replacement = fallbackPool[fbIdx++];
+            return replacement ?? q;
+          });
+        }
+      }
+    }
+
     res.json({
-      questions: sanitized,
+      questions: finalQuestions,
       totalAvailable: pool.length,
       subjectKey: resolvedSubject,
       lang: parsed.data.lang,
@@ -145,7 +189,7 @@ router.post('/practice/check-question', async (req, res) => {
     }
     const selected = parsed.data.selectedOptionIndex ?? null;
     const isCorrect = selected !== null && selected === q.correctOptionIndex;
-    const [localized] = await translateQuestionsBatch([q], parsed.data.lang);
+    const [localized] = await translateQuestionsBatch([q], parsed.data.lang, { skipRemoteLlm: true });
     res.json({
       questionId: q._id,
       isCorrect,
@@ -649,7 +693,7 @@ router.post('/exams/:attemptId/reveal-question', requireAuth, async (req: Authen
 
     const selected = parsed.data.selectedOptionIndex ?? null;
     const isCorrect = selected !== null && selected === q.correctOptionIndex;
-    const [localized] = await translateQuestionsBatch([q], parsed.data.lang);
+    const [localized] = await translateQuestionsBatch([q], parsed.data.lang, { skipRemoteLlm: true });
 
     res.json({
       questionId: q._id,

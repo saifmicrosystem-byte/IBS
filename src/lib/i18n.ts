@@ -53,7 +53,10 @@ export const SPEECH_PHRASES: Record<
   },
   hi: {
     questionNo: (n) => `सवाल नंबर ${n}`,
-    optionLabel: (l) => `विकल्प ${l}`,
+    optionLabel: (l) => {
+      const map: Record<string, string> = { A: 'ए', B: 'बी', C: 'सी', D: 'डी' };
+      return `विकल्प ${map[l] || l}`;
+    },
     anchorIntro: 'आपका सवाल है',
     anchorTimerStart: 'आपका समय शुरू होता है अब।',
     listenLabel: 'सुनिए...',

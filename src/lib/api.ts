@@ -43,25 +43,40 @@ export function getAdminToken(): string | null {
   return adminMemoryToken;
 }
 
-async function requestWithToken<T>(path: string, token: string | null, options: RequestInit = {}): Promise<T> {
+async function requestWithToken<T>(
+  path: string,
+  token: string | null,
+  options: RequestInit & { timeoutMs?: number } = {}
+): Promise<T> {
+  const { timeoutMs, ...fetchOpts } = options;
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     'X-Preview-Id': previewActorId,
-    ...(options.headers as Record<string, string> | undefined),
+    ...(fetchOpts.headers as Record<string, string> | undefined),
   };
   if (token) {
     headers.Authorization = `Bearer ${token}`;
   }
 
-  const res = await fetch(path, { ...options, headers });
-  const data = (await res.json().catch(() => ({}))) as { error?: string } & T;
-  if (!res.ok) {
-    throw new Error(data.error || `Request failed (${res.status})`);
+  const controller = typeof timeoutMs === 'number' && !fetchOpts.signal ? new AbortController() : null;
+  const timerId = controller ? window.setTimeout(() => controller.abort(), timeoutMs) : undefined;
+  try {
+    const res = await fetch(path, {
+      ...fetchOpts,
+      headers,
+      ...(controller ? { signal: controller.signal } : {}),
+    });
+    const data = (await res.json().catch(() => ({}))) as { error?: string } & T;
+    if (!res.ok) {
+      throw new Error(data.error || `Request failed (${res.status})`);
+    }
+    return data;
+  } finally {
+    if (timerId !== undefined) window.clearTimeout(timerId);
   }
-  return data;
 }
 
-function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+function request<T>(path: string, options: RequestInit & { timeoutMs?: number } = {}): Promise<T> {
   return requestWithToken<T>(path, memoryToken, options);
 }
 
@@ -167,6 +182,7 @@ export const api = {
         {
           method: 'POST',
           body: JSON.stringify(payload),
+          timeoutMs: 2500,
         }
       );
     },
@@ -242,6 +258,7 @@ export const api = {
         {
           method: 'POST',
           body: JSON.stringify(payload),
+          timeoutMs: 2500,
         }
       );
     },

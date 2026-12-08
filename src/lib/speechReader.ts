@@ -1,25 +1,10 @@
-// Multi-language Bold Male TV-Anchor Voice Reader (Strictly Single Gemini Charon Voice)
-import { SPEECH_LOCALE_BY_LANG, type LangCode } from './i18n';
+// Multi-language Bold Male TV-Anchor Voice Reader (Strictly Single Gemini Charon Voice — Never Switches Voice)
+import { SPEECH_PHRASES, type LangCode } from './i18n';
 import { buildLocalizedAnchorScript, buildStructuredAnchorParts } from './anchorScript';
-import { getSharedStageAudioContext } from '../components/StageEmblem';
-
-const MALE_VOICE_REGEX =
-  /\b(male|man|rishi|prabhat|ravi|hemant|madhur|bashkar|tanmay|valluvar|mohan|subash|surya|arjun|daniel|david|mark|george|ryan|alex|arthur|james|thomas|oliver|guy|aaron|fred|jon|paul|andrew|brian|christopher|eric|steven|roger|liam|william|microsoft ravi|microsoft prabhat|microsoft madhur|microsoft hemant|microsoft bashkar|microsoft valluvar|microsoft mohan|google uk english male)\b|en-gb-x-gbd|en-gb-x-rjs|en-in-x-end|en-in-x-ene|hi-in-x-hie|hi-in-x-hid|bn-in-x-bnd|bn-in-x-bne|ta-in-x-tad|te-in-x-ted/i;
-
-const FEMALE_VOICE_REGEX =
-  /\b(female|woman|heera|kalpana|swara|lekha|veena|neerja|aditi|raveena|tanishaa|pallavi|shruti|subhasini|samantha|karen|victoria|zira|hazel|susan|libby|sonia|kate|serena|fiona|tessa|moira|alice|aria|jenny|natasha|sara|emma|claire|ava|allison|catherine|martha|kathy|princess)\b|^google us english$|^google uk english female$|en-in-x-enc|en-in-x-ena|hi-in-x-hia|hi-in-x-hic|bn-in-x-bna|bn-in-x-bnc|ta-in-x-tac|te-in-x-tec/i;
-
-const LANG_PREFIX_FALLBACKS: Record<LangCode, string[]> = {
-  hi: ['hi-in', 'hi'],
-  bn: ['bn-in', 'bn-bd', 'bn'],
-  as: ['as-in', 'as', 'bn-in', 'bn'],
-  or: ['or-in', 'or', 'hi-in'],
-  ta: ['ta-in', 'ta-sg', 'ta-lk', 'ta'],
-  te: ['te-in', 'te'],
-  en: ['en-in', 'en-gb', 'en-us', 'en'],
-};
+import { getSharedStageAudioContext, unlockStageAudio } from '../components/StageEmblem';
 
 interface CachedSpeechAsset {
+  blob: Blob;
   objectUrl: string;
   audioBuffer: AudioBuffer | null;
 }
@@ -33,96 +18,10 @@ let activeAudio: HTMLAudioElement | null = null;
 let activeBufferSource: AudioBufferSourceNode | null = null;
 const clientSpeechCache = new Map<string, CachedSpeechAsset>();
 const inFlightClientTts = new Map<string, Promise<FetchTtsResult>>();
-const cachedVoiceByLang = new Map<LangCode, { voice: SpeechSynthesisVoice | null; isMale: boolean }>();
 
-function scoreVoiceForLang(voice: SpeechSynthesisVoice, langCode: LangCode): { score: number; isMale: boolean } {
-  const nameLower = voice.name.trim().toLowerCase();
-  const nameAndUri = `${voice.name} ${voice.voiceURI}`.toLowerCase();
-  const vLang = (voice.lang || '').toLowerCase();
-
-  const prefixes = LANG_PREFIX_FALLBACKS[langCode];
-  let score = 0;
-  let langMatched = false;
-
-  for (let i = 0; i < prefixes.length; i++) {
-    if (vLang.startsWith(prefixes[i])) {
-      score += 240 - i * 35;
-      langMatched = true;
-      break;
-    }
-  }
-
-  if (!langMatched) {
-    score -= 300;
-  }
-
-  let isMale = false;
-  if (MALE_VOICE_REGEX.test(nameAndUri)) {
-    score += 140;
-    isMale = true;
-  }
-  if (FEMALE_VOICE_REGEX.test(nameLower) || FEMALE_VOICE_REGEX.test(nameAndUri)) {
-    score -= 110;
-    isMale = false;
-  }
-
-  if (nameLower.includes('natural') || nameLower.includes('online')) {
-    score += 18;
-  }
-  if (voice.localService) {
-    score += 6;
-  }
-
-  return { score, isMale };
-}
-
-function selectBestMaleVoiceForLang(langCode: LangCode): { voice: SpeechSynthesisVoice | null; isMale: boolean } {
-  if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
-    return { voice: null, isMale: false };
-  }
-  const alreadyLocked = cachedVoiceByLang.get(langCode);
-  if (alreadyLocked?.voice) {
-    return alreadyLocked;
-  }
-
-  const voices = window.speechSynthesis.getVoices();
-  if (!voices || voices.length === 0) {
-    return alreadyLocked ?? { voice: null, isMale: false };
-  }
-
-  let best: SpeechSynthesisVoice | null = null;
-  let bestScore = -Infinity;
-  let bestMale = false;
-
-  for (const v of voices) {
-    const { score, isMale } = scoreVoiceForLang(v, langCode);
-    if (score > bestScore) {
-      bestScore = score;
-      best = v;
-      bestMale = isMale;
-    }
-  }
-
-  const picked = { voice: best, isMale: bestMale };
-  if (picked.voice) {
-    cachedVoiceByLang.set(langCode, picked);
-  }
-  return picked;
-}
-
-export function primeMaleSpeech(lang: LangCode = 'hi'): void {
-  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-  try {
-    selectBestMaleVoiceForLang(lang);
-    window.speechSynthesis.cancel();
-    const silent = new SpeechSynthesisUtterance(' ');
-    silent.lang = SPEECH_LOCALE_BY_LANG[lang] || 'hi-IN';
-    silent.volume = 0;
-    silent.rate = 2;
-    window.speechSynthesis.speak(silent);
-  } catch {
-    // ignore speech priming errors on restricted browsers
-  }
+export function primeMaleSpeech(_lang: LangCode = 'hi'): void {
+  // Strictly unlock Web Audio Context for Gemini Charon playback (no browser Web Speech voice priming)
+  unlockStageAudio();
 }
 
 export function stopSpeechReader(): void {
@@ -146,35 +45,36 @@ export function stopSpeechReader(): void {
     }
     activeAudio = null;
   }
-  if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-    try {
-      window.speechSynthesis.cancel();
-    } catch {
-      // ignore
-    }
+}
+
+async function decodeAssetBuffer(asset: CachedSpeechAsset): Promise<AudioBuffer | null> {
+  if (asset.audioBuffer) return asset.audioBuffer;
+  const ctx = getSharedStageAudioContext();
+  if (!ctx) return null;
+  try {
+    const arr = await asset.blob.arrayBuffer();
+    asset.audioBuffer = await ctx.decodeAudioData(arr);
+    return asset.audioBuffer;
+  } catch {
+    return null;
   }
 }
 
-async function fetchCharonSpeechAsset(fullText: string, lang: LangCode): Promise<FetchTtsResult> {
+async function fetchCharonSpeechAsset(
+  fullText: string,
+  lang: LangCode,
+  opts?: { maxAttempts?: number; timeoutMs?: number }
+): Promise<FetchTtsResult> {
   const trimmed = fullText.trim();
   if (!trimmed) {
     return { asset: null, serverUnavailable: false };
   }
 
-  const cacheKey = `v2::${lang}::${trimmed}`;
+  const cacheKey = `v3::${lang}::${trimmed}`;
   const existing = clientSpeechCache.get(cacheKey);
   if (existing) {
     if (!existing.audioBuffer) {
-      const ctx = getSharedStageAudioContext();
-      if (ctx) {
-        try {
-          const res = await fetch(existing.objectUrl);
-          const arr = await res.arrayBuffer();
-          existing.audioBuffer = await ctx.decodeAudioData(arr);
-        } catch {
-          // keep objectUrl backup
-        }
-      }
+      await decodeAssetBuffer(existing);
     }
     return { asset: existing, serverUnavailable: false };
   }
@@ -183,10 +83,11 @@ async function fetchCharonSpeechAsset(fullText: string, lang: LangCode): Promise
   if (pending) return pending;
 
   const task = (async (): Promise<FetchTtsResult> => {
-    const maxAttempts = 4;
+    const maxAttempts = opts?.maxAttempts ?? 4;
+    const timeoutMs = opts?.timeoutMs ?? 14000;
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       const reqAbort = new AbortController();
-      const timeoutId = window.setTimeout(() => reqAbort.abort(), 14000);
+      const timeoutId = window.setTimeout(() => reqAbort.abort(), timeoutMs);
       try {
         const res = await fetch('/api/tts/speak', {
           method: 'POST',
@@ -197,12 +98,16 @@ async function fetchCharonSpeechAsset(fullText: string, lang: LangCode): Promise
         window.clearTimeout(timeoutId);
 
         if (res.status === 503) {
+          if (attempt < Math.min(2, maxAttempts)) {
+            await new Promise((r) => setTimeout(r, 700));
+            continue;
+          }
           return { asset: null, serverUnavailable: true };
         }
 
         if (!res.ok) {
-          if (attempt < maxAttempts && (res.status >= 500 || res.status === 429)) {
-            await new Promise((r) => setTimeout(r, 400 * attempt));
+          if (attempt < maxAttempts && (res.status >= 500 || res.status === 429 || res.status === 408)) {
+            await new Promise((r) => setTimeout(r, Math.min(2500, 450 * attempt)));
             continue;
           }
           return { asset: null, serverUnavailable: false };
@@ -211,7 +116,7 @@ async function fetchCharonSpeechAsset(fullText: string, lang: LangCode): Promise
         const arr = await res.arrayBuffer();
         if (arr.byteLength < 500) {
           if (attempt < maxAttempts) {
-            await new Promise((r) => setTimeout(r, 350 * attempt));
+            await new Promise((r) => setTimeout(r, 450 * attempt));
             continue;
           }
           return { asset: null, serverUnavailable: false };
@@ -224,14 +129,13 @@ async function fetchCharonSpeechAsset(fullText: string, lang: LangCode): Promise
         const ctx = getSharedStageAudioContext();
         if (ctx) {
           try {
-            // slice(0) because decodeAudioData detaches its input ArrayBuffer
             audioBuffer = await ctx.decodeAudioData(arr.slice(0));
           } catch {
             audioBuffer = null;
           }
         }
 
-        if (clientSpeechCache.size > 90) {
+        if (clientSpeechCache.size > 120) {
           const firstKey = clientSpeechCache.keys().next().value;
           if (firstKey) {
             const old = clientSpeechCache.get(firstKey);
@@ -240,13 +144,14 @@ async function fetchCharonSpeechAsset(fullText: string, lang: LangCode): Promise
           }
         }
 
-        const asset: CachedSpeechAsset = { objectUrl, audioBuffer };
+        const asset: CachedSpeechAsset = { blob, objectUrl, audioBuffer };
         clientSpeechCache.set(cacheKey, asset);
         return { asset, serverUnavailable: false };
       } catch {
         window.clearTimeout(timeoutId);
+        // Patient exponential backoff on weak/unstable mobile network
         if (attempt < maxAttempts) {
-          await new Promise((r) => setTimeout(r, 400 * attempt));
+          await new Promise((r) => setTimeout(r, Math.min(2500, 450 * attempt)));
           continue;
         }
         return { asset: null, serverUnavailable: false };
@@ -295,6 +200,59 @@ export function prefetchAnchorSpeech(params: {
   }
 }
 
+/**
+ * Sequentially pre-downloads and decodes all exam questions' Gemini Charon WAVs
+ * during the 60-second opening curtain so weak mid-exam internet never interrupts voice.
+ */
+export function preloadExamAnchorSpeechQueue(params: {
+  questions: Array<{ prompt: string; options: string[] }>;
+  lang: LangCode;
+  questionsPerRound?: number;
+}): () => void {
+  if (typeof window === 'undefined' || params.questions.length === 0) return () => {};
+  let cancelled = false;
+  const phrases = SPEECH_PHRASES[params.lang] || SPEECH_PHRASES.hi;
+  const perRound = params.questionsPerRound && params.questionsPerRound > 0 ? params.questionsPerRound : params.questions.length;
+
+  void (async () => {
+    for (let i = 0; i < params.questions.length; i++) {
+      if (cancelled) return;
+      const q = params.questions[i];
+      if (!q?.prompt?.trim()) continue;
+      const displayQNumber = (i % perRound) + 1;
+      const parts = buildStructuredAnchorParts({
+        questionNumber: displayQNumber,
+        prompt: q.prompt,
+        options: q.options,
+        lang: params.lang,
+        introCue: phrases.anchorIntro,
+        outroCue: phrases.anchorTimerStart,
+      });
+      if (parts.numberText) {
+        const resNum = await fetchCharonSpeechAsset(parts.numberText, params.lang, {
+          maxAttempts: 5,
+          timeoutMs: 20000,
+        });
+        if (cancelled || resNum.serverUnavailable) return;
+      }
+      await new Promise((r) => setTimeout(r, 250));
+      if (cancelled) return;
+      if (parts.mainBodyText) {
+        const resBody = await fetchCharonSpeechAsset(parts.mainBodyText, params.lang, {
+          maxAttempts: 5,
+          timeoutMs: 20000,
+        });
+        if (cancelled || resBody.serverUnavailable) return;
+      }
+      await new Promise((r) => setTimeout(r, 350));
+    }
+  })();
+
+  return () => {
+    cancelled = true;
+  };
+}
+
 function findOptionRevealMs(buffer: AudioBuffer, questionRatio: number): number {
   const durationMs = buffer.duration * 1000;
   const estMs = durationMs * questionRatio;
@@ -304,7 +262,7 @@ function findOptionRevealMs(buffer: AudioBuffer, questionRatio: number): number 
     const windowMs = Math.max(1200, durationMs * 0.16);
     const minSample = Math.max(0, Math.floor(((estMs - windowMs) / 1000) * sr));
     const maxSample = Math.min(data.length - 1, Math.floor(((estMs + windowMs) / 1000) * sr));
-    const stepSamples = Math.max(1, Math.floor(0.02 * sr)); // 20ms chunks
+    const stepSamples = Math.max(1, Math.floor(0.02 * sr));
 
     let bestRunStart = -1;
     let bestRunLen = 0;
@@ -359,7 +317,7 @@ export function speakQuestionAndOptionsMale(params: {
 
   const lang: LangCode = params.lang ?? 'hi';
   const isStructuredKbc = Boolean(params.introCue && params.outroCue);
-  const { fullText, segments } = buildLocalizedAnchorScript({
+  const { fullText } = buildLocalizedAnchorScript({
     questionNumber: params.questionNumber,
     prompt: params.prompt,
     options: params.options,
@@ -380,7 +338,6 @@ export function speakQuestionAndOptionsMale(params: {
 
   let cancelled = false;
   let completed = false;
-  let startedWebSpeech = false;
   let optionsTriggered = false;
   const activeTimers = new Set<number>();
 
@@ -424,109 +381,6 @@ export function speakQuestionAndOptionsMale(params: {
       registerTimer(resolve, ms);
     });
 
-  // Fallback only when server explicitly reports Gemini API key is unconfigured (503 TTS_UNAVAILABLE)
-  const startWebSpeechFallback = () => {
-    if (cancelled || startedWebSpeech) return;
-    startedWebSpeech = true;
-
-    if (!('speechSynthesis' in window)) {
-      notifyCompleteOnce();
-      return;
-    }
-
-    const run = () => {
-      if (cancelled) return;
-      try {
-        const synth = window.speechSynthesis;
-        synth.cancel();
-
-        const { voice, isMale } = selectBestMaleVoiceForLang(lang);
-        const pitch = isMale ? 0.78 : 0.62;
-        const rate = lang === 'en' ? 0.87 : 0.86;
-        const utterLang = voice?.lang || SPEECH_LOCALE_BY_LANG[lang] || 'hi-IN';
-
-        let step = 0;
-
-        const speakNext = () => {
-          if (cancelled) return;
-          if (step >= segments.length) {
-            notifyCompleteOnce();
-            return;
-          }
-          // Reveal options right when Web Speech reaches the options block (segment index >= 3)
-          if (isStructuredKbc && step >= 3) {
-            triggerOptionsOnce();
-          }
-          const current = segments[step];
-          step += 1;
-
-          const utter = new SpeechSynthesisUtterance(current.text);
-          if (voice) utter.voice = voice;
-          utter.lang = utterLang;
-          utter.pitch = pitch;
-          utter.rate = rate;
-          utter.volume = 1;
-
-          let stepDone = false;
-          let stepWatchdog: number | undefined;
-          const advance = () => {
-            if (cancelled || stepDone) return;
-            stepDone = true;
-            clearTimer(stepWatchdog);
-            if (step >= segments.length) {
-              if (current.pauseAfterMs > 0) {
-                registerTimer(notifyCompleteOnce, current.pauseAfterMs);
-              } else {
-                notifyCompleteOnce();
-              }
-              return;
-            }
-            if (current.pauseAfterMs > 0) {
-              registerTimer(speakNext, current.pauseAfterMs);
-            } else {
-              speakNext();
-            }
-          };
-
-          utter.onend = advance;
-          utter.onerror = advance;
-
-          const estMs = Math.min(14000, Math.max(3500, current.text.length * 95));
-          stepWatchdog = registerTimer(advance, estMs);
-
-          synth.speak(utter);
-          if (synth.paused) {
-            synth.resume();
-          }
-        };
-
-        registerTimer(speakNext, 150);
-      } catch {
-        notifyCompleteOnce();
-      }
-    };
-
-    const voices = window.speechSynthesis.getVoices();
-    if (voices.length > 0) {
-      run();
-    } else {
-      let voicesListenerAttached = true;
-      const onVoicesChanged = () => {
-        window.speechSynthesis.removeEventListener('voiceschanged', onVoicesChanged);
-        voicesListenerAttached = false;
-        run();
-      };
-      window.speechSynthesis.addEventListener('voiceschanged', onVoicesChanged);
-      registerTimer(() => {
-        if (voicesListenerAttached) {
-          window.speechSynthesis.removeEventListener('voiceschanged', onVoicesChanged);
-          voicesListenerAttached = false;
-        }
-        run();
-      }, 180);
-    }
-  };
-
   const playSingleAsset = async (
     asset: CachedSpeechAsset,
     optionsRevealRatio?: number
@@ -534,7 +388,10 @@ export function speakQuestionAndOptionsMale(params: {
     if (cancelled) return;
 
     const ctx = getSharedStageAudioContext();
-    if (ctx && asset.audioBuffer) {
+    const decodedBuffer = ctx ? await decodeAssetBuffer(asset) : null;
+    if (cancelled) return;
+
+    if (ctx && decodedBuffer) {
       if (ctx.state === 'suspended') {
         await ctx.resume().catch(() => undefined);
       }
@@ -558,17 +415,17 @@ export function speakQuestionAndOptionsMale(params: {
           const src = ctx.createBufferSource();
           const gain = ctx.createGain();
           gain.gain.value = 1.0;
-          src.buffer = asset.audioBuffer!;
+          src.buffer = decodedBuffer;
           src.connect(gain);
           gain.connect(ctx.destination);
           activeBufferSource = src;
 
           if (typeof optionsRevealRatio === 'number') {
-            const revealMs = findOptionRevealMs(asset.audioBuffer!, optionsRevealRatio);
+            const revealMs = findOptionRevealMs(decodedBuffer, optionsRevealRatio);
             revealId = registerTimer(triggerOptionsOnce, revealMs);
           }
 
-          const ms = Math.ceil(asset.audioBuffer!.duration * 1000) + 500;
+          const ms = Math.ceil(decodedBuffer.duration * 1000) + 500;
           watchdogId = registerTimer(finish, ms);
           src.onended = () => {
             if (activeBufferSource === src) activeBufferSource = null;
@@ -583,7 +440,7 @@ export function speakQuestionAndOptionsMale(params: {
       return;
     }
 
-    // HTMLAudio playback strictly using the same Charon WAV asset (never switches voice)
+    // HTMLAudio playback strictly using the exact same Charon WAV blob (never switches voice)
     await new Promise<void>((resolve) => {
       if (cancelled) {
         resolve();
@@ -602,7 +459,7 @@ export function speakQuestionAndOptionsMale(params: {
 
       const audio = new Audio(asset.objectUrl);
       activeAudio = audio;
-      watchdogId = registerTimer(finish, 30000);
+      watchdogId = registerTimer(finish, 35000);
 
       audio.onloadedmetadata = () => {
         if (cancelled || !Number.isFinite(audio.duration) || audio.duration <= 0) return;
@@ -621,32 +478,30 @@ export function speakQuestionAndOptionsMale(params: {
   const runServerCharonSequence = async () => {
     stopSpeechReader();
 
+    // Strictly single Charon voice only: NEVER fall back to browser/phone Web Speech voices
     if (structuredParts) {
-      const pNum = fetchCharonSpeechAsset(structuredParts.numberText, lang);
-      const pBody = fetchCharonSpeechAsset(structuredParts.mainBodyText, lang);
+      const pNum = fetchCharonSpeechAsset(structuredParts.numberText, lang, {
+        maxAttempts: 3,
+        timeoutMs: 12000,
+      });
+      const pBody = fetchCharonSpeechAsset(structuredParts.mainBodyText, lang, {
+        maxAttempts: 3,
+        timeoutMs: 12000,
+      });
 
       const numRes = await pNum;
       if (cancelled) return;
 
-      if (numRes.serverUnavailable) {
-        startWebSpeechFallback();
-        return;
-      }
       if (numRes.asset) {
         await playSingleAsset(numRes.asset);
         if (cancelled) return;
+        // Strictly 2-second pause after announcing "सवाल नंबर N" / "Question number N"
+        await waitCancellable(2000);
+        if (cancelled) return;
       }
-
-      // Strictly 2-second pause after announcing "सवाल नंबर N" / "Question number N"
-      await waitCancellable(2000);
-      if (cancelled) return;
 
       const bodyRes = await pBody;
       if (cancelled) return;
-      if (bodyRes.serverUnavailable) {
-        startWebSpeechFallback();
-        return;
-      }
       if (bodyRes.asset) {
         await playSingleAsset(bodyRes.asset, structuredParts.questionRatio);
       }
@@ -658,12 +513,8 @@ export function speakQuestionAndOptionsMale(params: {
     if (cancelled) return;
     if (res.asset) {
       await playSingleAsset(res.asset);
-      if (!cancelled) notifyCompleteOnce();
-    } else if (res.serverUnavailable) {
-      startWebSpeechFallback();
-    } else {
-      notifyCompleteOnce();
     }
+    if (!cancelled) notifyCompleteOnce();
   };
 
   void runServerCharonSequence();

@@ -95,8 +95,10 @@ export function PracticeArena({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [result, setResult] = useState<QuizResult | null>(null);
+  const [questionsLang, setQuestionsLang] = useState<LangCode>(lang);
   const autoFinishTriggeredRef = useRef(false);
   const fetchingBatchRef = useRef(false);
+  const fetchingBatchPromiseRef = useRef<Promise<QuizQuestion[]> | null>(null);
   const revealInFlightRef = useRef(false);
   const revealAdvanceTimerRef = useRef<number | null>(null);
   const questionsRef = useRef<QuizQuestion[]>([]);
@@ -122,14 +124,17 @@ export function PracticeArena({
   useEffect(() => {
     if (stage !== 'active' || questionsRef.current.length === 0) {
       loadedLangRef.current = lang;
+      setQuestionsLang(lang);
       return;
     }
     if (loadedLangRef.current === lang) return;
     loadedLangRef.current = lang;
+    let cancelled = false;
     const ids = Array.from(new Set(questionsRef.current.map((q) => q._id)));
     void api.questions
       .translate(ids, lang)
       .then((res) => {
+        if (cancelled) return;
         const byId = new Map(res.questions.map((tQ) => [tQ._id, tQ]));
         setQuestions((prev) =>
           prev.map((q) => {
@@ -137,40 +142,68 @@ export function PracticeArena({
             return tr ? { ...q, prompt: tr.prompt, options: tr.options } : q;
           })
         );
+        setQuestionsLang(lang);
       })
-      .catch(() => undefined);
+      .catch(() => {
+        if (!cancelled) setQuestionsLang(lang);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [lang, stage]);
 
   const fetchMoreUnlimitedQuestions = useCallback(async (): Promise<QuizQuestion[]> => {
-    if (fetchingBatchRef.current) return [];
+    if (fetchingBatchPromiseRef.current) return fetchingBatchPromiseRef.current;
     fetchingBatchRef.current = true;
-    try {
-      const recentIds = questionsRef.current.slice(-45).map((q) => q._id);
-      const data = await api.practice.start({
-        subject,
-        difficulty,
-        count: UNLIMITED_BATCH_SIZE,
-        excludeIds: recentIds,
-        lang,
-        ...(activeAcademic
-          ? {
-              academic: {
-                classLevel: activeAcademic.classLevel,
-                board: activeAcademic.board,
-                subject: activeAcademic.subject,
-              },
-            }
-          : {}),
-      });
-      if (data.questions.length > 0) {
-        setQuestions((prev) => [...prev, ...data.questions]);
+    const p = (async () => {
+      try {
+        const recentIds = questionsRef.current.slice(-45).map((q) => q._id);
+        let data = await api.practice.start({
+          subject,
+          difficulty,
+          count: UNLIMITED_BATCH_SIZE,
+          excludeIds: recentIds,
+          lang,
+          ...(activeAcademic
+            ? {
+                academic: {
+                  classLevel: activeAcademic.classLevel,
+                  board: activeAcademic.board,
+                  subject: activeAcademic.subject,
+                },
+              }
+            : {}),
+        });
+        if (data.questions.length === 0) {
+          data = await api.practice.start({
+            subject,
+            difficulty,
+            count: UNLIMITED_BATCH_SIZE,
+            lang,
+            ...(activeAcademic
+              ? {
+                  academic: {
+                    classLevel: activeAcademic.classLevel,
+                    board: activeAcademic.board,
+                    subject: activeAcademic.subject,
+                  },
+                }
+              : {}),
+          });
+        }
+        if (data.questions.length > 0) {
+          setQuestions((prev) => [...prev, ...data.questions]);
+        }
+        return data.questions;
+      } catch {
+        return [];
+      } finally {
+        fetchingBatchRef.current = false;
+        fetchingBatchPromiseRef.current = null;
       }
-      return data.questions;
-    } catch {
-      return [];
-    } finally {
-      fetchingBatchRef.current = false;
-    }
+    })();
+    fetchingBatchPromiseRef.current = p;
+    return p;
   }, [subject, difficulty, lang, activeAcademic]);
 
   // Pre-fetch next batch in background whenever user approaches the end of buffered questions
@@ -205,6 +238,26 @@ export function PracticeArena({
 
     const picked = slotSelections[currentIdx] ?? null;
     const shouldEndPractice = !isUnlimited && currentIdx >= questions.length - 1;
+    let revealWindowClosed = false;
+
+    if (revealAdvanceTimerRef.current) {
+      window.clearTimeout(revealAdvanceTimerRef.current);
+    }
+
+    // Start guaranteed 2.6s auto-advance timer immediately so network lag never stalls next question
+    revealAdvanceTimerRef.current = window.setTimeout(() => {
+      revealWindowClosed = true;
+      revealInFlightRef.current = false;
+      setRevealResult(null);
+      if (shouldEndPractice) {
+        if (!autoFinishTriggeredRef.current) {
+          autoFinishTriggeredRef.current = true;
+          void finishPractice();
+        }
+      } else {
+        void goToNextQuestion();
+      }
+    }, 2600);
 
     void api.practice
       .checkQuestion({
@@ -213,24 +266,12 @@ export function PracticeArena({
         lang,
       })
       .then((res) => {
-        setRevealResult(res);
+        if (!revealWindowClosed) {
+          setRevealResult(res);
+        }
       })
       .catch(() => {
-        // Proceed cleanly even if single reveal request fails
-      })
-      .finally(() => {
-        revealAdvanceTimerRef.current = window.setTimeout(() => {
-          revealInFlightRef.current = false;
-          setRevealResult(null);
-          if (shouldEndPractice) {
-            if (!autoFinishTriggeredRef.current) {
-              autoFinishTriggeredRef.current = true;
-              void finishPractice();
-            }
-          } else {
-            void goToNextQuestion();
-          }
-        }, 2600);
+        // Proceed cleanly even if single reveal request fails/times out
       });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [questionRemainSec, stage, anchorPhase, loading, currentIdx, questions.length, isUnlimited, slotSelections, lang]);
@@ -299,6 +340,7 @@ export function PracticeArena({
         return;
       }
       loadedLangRef.current = lang;
+      setQuestionsLang(lang);
       setQuestions(data.questions);
       setCurrentIdx(0);
       setMaxVisitedIdx(0);
@@ -353,6 +395,11 @@ export function PracticeArena({
 
   function goToQuestion(nextIdx: number) {
     if (nextIdx < 0 || nextIdx >= questions.length) return;
+    if (revealAdvanceTimerRef.current) {
+      window.clearTimeout(revealAdvanceTimerRef.current);
+      revealAdvanceTimerRef.current = null;
+    }
+    revealInFlightRef.current = false;
     recordSlotTime(currentIdx);
     setCurrentIdx(nextIdx);
     setMaxVisitedIdx((m) => Math.max(m, nextIdx));
@@ -465,6 +512,7 @@ export function PracticeArena({
         error={error}
         isPracticeMode
         isUnlimited={isUnlimited}
+        translatingLang={questionsLang !== lang}
         anchorPhase={anchorPhase}
         revealedInfo={revealResult}
         lockSelectionOnPick

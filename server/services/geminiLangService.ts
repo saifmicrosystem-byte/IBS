@@ -22,7 +22,13 @@ const LANG_NAME_BY_CODE: Record<SupportedLangCode, string> = {
 };
 
 const VOICE_NAME = 'Charon';
-const TTS_MODELS = ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts'] as const;
+const TTS_MODELS = [
+  'gemini-2.5-flash-preview-tts',
+  'gemini-3.8-flash-lite-tts',
+  'gemini-3.8-flash-tts',
+] as const;
+type TtsModelName = (typeof TTS_MODELS)[number];
+let lockedTtsModel: TtsModelName | null = null;
 let ttsSerialQueue: Promise<void> = Promise.resolve();
 let lastTtsError = '';
 
@@ -90,7 +96,7 @@ export function normalizeLangCode(raw: unknown): SupportedLangCode {
   return 'hi';
 }
 
-const TTS_CACHE_VERSION = 'v2';
+const TTS_CACHE_VERSION = 'v3';
 
 export function computeTtsCacheKey(lang: SupportedLangCode, cleanText: string): string {
   return crypto
@@ -107,6 +113,21 @@ function setMemoryTtsCache(cacheKey: string, audioBuffer: Buffer): void {
   ttsAudioCache.set(cacheKey, audioBuffer);
 }
 
+export function hasInstantQuestionTranslation(
+  prompt: string,
+  targetLang: SupportedLangCode
+): boolean {
+  const key = prompt.trim();
+  if (!key) return false;
+  if (targetLang === 'en') {
+    return !/[\u0900-\u0DFF]/.test(key);
+  }
+  return Boolean(
+    getStaticQuestionTranslation(key, targetLang) ||
+      runtimeTranslationCache.has(`${targetLang}::${key}`)
+  );
+}
+
 export interface TranslatableQuestionLike {
   prompt: string;
   options: string[];
@@ -115,22 +136,24 @@ export interface TranslatableQuestionLike {
 
 export async function translateQuestionsBatch<T extends TranslatableQuestionLike>(
   items: T[],
-  targetLang: SupportedLangCode
+  targetLang: SupportedLangCode,
+  opts?: { skipRemoteLlm?: boolean }
 ): Promise<T[]> {
   if (items.length === 0) {
     return items;
   }
 
   // If English is requested and all items are already ASCII/Latin (no Indic Unicode script), return immediately
-  const hasIndicScript = (item: TranslatableQuestionLike) =>
-    /[\u0900-\u0DFF]/.test(`${item.prompt} ${item.options.join(' ')} ${item.explanation || ''}`);
+  const hasIndicScript = (text: string) => /[\u0900-\u0DFF]/.test(text);
+  const itemHasIndic = (item: TranslatableQuestionLike) =>
+    hasIndicScript(`${item.prompt} ${item.options.join(' ')} ${item.explanation || ''}`);
 
-  if (targetLang === 'en' && items.every((item) => !hasIndicScript(item))) {
+  if (targetLang === 'en' && items.every((item) => !itemHasIndic(item))) {
     return items;
   }
 
   const resolved: Array<TranslatedQuestionFields | null> = items.map((item) => {
-    if (targetLang === 'en' && !hasIndicScript(item)) {
+    if (targetLang === 'en' && !itemHasIndic(item)) {
       return {
         prompt: item.prompt,
         options: item.options,
@@ -152,72 +175,110 @@ export async function translateQuestionsBatch<T extends TranslatableQuestionLike
     }
   });
 
-  if (missingIndices.length > 0) {
+  if (missingIndices.length > 0 && !opts?.skipRemoteLlm) {
     const ai = getAiClient();
     if (ai) {
-      try {
-        const payload = missingIndices.map((idx) => ({
+      const TRANSLATE_MODELS = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'] as const;
+      const CHUNK_SIZE = 10;
+      for (let offset = 0; offset < missingIndices.length; offset += CHUNK_SIZE) {
+        const chunkIndices = missingIndices.slice(offset, offset + CHUNK_SIZE);
+        const payload = chunkIndices.map((idx) => ({
           idx,
           prompt: items[idx].prompt,
           options: items[idx].options,
           explanation: items[idx].explanation || '',
         }));
 
-        const response = await ai.models.generateContent({
-          model: 'gemini-4-hydrogen',
-          contents: [
-            {
-              role: 'user',
-              parts: [
-                {
-                  text: `Translate these multiple-choice academic quiz questions accurately into ${LANG_NAME_BY_CODE[targetLang]}. Keep mathematical symbols, numbers, units, and option ordering strictly intact. Return JSON array matching the schema.\n\n${JSON.stringify(payload)}`,
-                },
-              ],
-            },
-          ],
-          config: {
-            responseMimeType: 'application/json',
-            responseSchema: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  idx: { type: Type.INTEGER },
-                  prompt: { type: Type.STRING },
-                  options: {
-                    type: Type.ARRAY,
-                    items: { type: Type.STRING },
+        let chunkDone = false;
+        for (const modelName of TRANSLATE_MODELS) {
+          if (chunkDone) break;
+          for (let attempt = 1; attempt <= 2; attempt++) {
+            try {
+              const response = await ai.models.generateContent({
+                model: modelName,
+                contents: [
+                  {
+                    role: 'user',
+                    parts: [
+                      {
+                        text: `Translate EVERY question, EVERY option, and EVERY explanation completely and naturally into ${LANG_NAME_BY_CODE[targetLang]}.
+CRITICAL STRICT LANGUAGE RULES:
+1. Translate BOTH "prompt" AND ALL 4 strings in "options" AND "explanation" into ${LANG_NAME_BY_CODE[targetLang]}.
+2. NEVER leave "prompt" in English while translating "options", and NEVER leave "options" in English words when translating to ${LANG_NAME_BY_CODE[targetLang]} (only preserve pure numbers, math formulas, SI units, or code identifiers like O(log N)).
+3. If target is English, translate ALL Indic script text completely into clear English.
+4. Keep exact array ordering and JSON schema.\n\n${JSON.stringify(payload)}`,
+                      },
+                    ],
                   },
-                  explanation: { type: Type.STRING },
+                ],
+                config: {
+                  responseMimeType: 'application/json',
+                  responseSchema: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        idx: { type: Type.INTEGER },
+                        prompt: { type: Type.STRING },
+                        options: {
+                          type: Type.ARRAY,
+                          items: { type: Type.STRING },
+                        },
+                        explanation: { type: Type.STRING },
+                      },
+                      required: ['idx', 'prompt', 'options', 'explanation'],
+                    },
+                  },
                 },
-                required: ['idx', 'prompt', 'options', 'explanation'],
-              },
-            },
-          },
-        });
+              });
 
-        const parsed = JSON.parse(response.text || '[]') as Array<{
-          idx: number;
-          prompt: string;
-          options: string[];
-          explanation: string;
-        }>;
+              const parsed = JSON.parse(response.text || '[]') as Array<{
+                idx: number;
+                prompt: string;
+                options: string[];
+                explanation: string;
+              }>;
 
-        for (const tr of parsed) {
-          const orig = items[tr.idx];
-          if (!orig || !Array.isArray(tr.options) || tr.options.length !== orig.options.length) {
-            continue;
+              let acceptedCount = 0;
+              for (const tr of parsed) {
+                const orig = items[tr.idx];
+                if (!orig || !Array.isArray(tr.options) || tr.options.length !== orig.options.length) {
+                  continue;
+                }
+                const nextPrompt = (tr.prompt || '').trim();
+                if (!nextPrompt) continue;
+                // Guard against accidental no-op English response when translating into Indic languages
+                if (targetLang !== 'en' && !hasIndicScript(nextPrompt)) {
+                  continue;
+                }
+                if (targetLang === 'en' && hasIndicScript(nextPrompt)) {
+                  continue;
+                }
+                const cleanEntry: TranslatedQuestionFields = {
+                  prompt: nextPrompt,
+                  options: tr.options.map((opt, oi) => (opt && opt.trim() ? opt.trim() : orig.options[oi])),
+                  explanation: (tr.explanation || '').trim() || orig.explanation || '',
+                };
+                resolved[tr.idx] = cleanEntry;
+                runtimeTranslationCache.set(`${targetLang}::${orig.prompt.trim()}`, cleanEntry);
+                acceptedCount += 1;
+              }
+              if (acceptedCount > 0) {
+                chunkDone = true;
+                break;
+              }
+            } catch (err) {
+              const msg = err instanceof Error ? err.message : String(err);
+              console.warn(`[Gemini Translate:${modelName}] Chunk attempt ${attempt}/2 failed:`, msg);
+              if (msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED') || msg.includes('404')) {
+                break;
+              }
+              if (attempt < 2) {
+                await new Promise((r) => setTimeout(r, 350));
+              }
+            }
           }
-          const cleanEntry: TranslatedQuestionFields = {
-            prompt: tr.prompt || orig.prompt,
-            options: tr.options,
-            explanation: tr.explanation || orig.explanation || '',
-          };
-          resolved[tr.idx] = cleanEntry;
-          runtimeTranslationCache.set(`${targetLang}::${orig.prompt.trim()}`, cleanEntry);
         }
-      } catch (err) {
-        console.warn('[Gemini Translate] Falling back to base language for uncached items:', err);
       }
     }
   }
@@ -322,31 +383,78 @@ export async function synthesizeMaleAnchorSpeech(params: {
     return msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED') || msg.includes('Quota exceeded');
   };
 
+  const wrapRawPcmAsWavIfNeeded = (raw: Buffer, mimeType?: string): Buffer => {
+    if (raw.byteLength >= 12 && raw.subarray(0, 4).toString('ascii') === 'RIFF') {
+      return raw;
+    }
+    const rateMatch = mimeType?.match(/rate=(\d+)/i);
+    const sampleRate = rateMatch ? Number(rateMatch[1]) || 24000 : 24000;
+    const numChannels = 1;
+    const bitsPerSample = 16;
+    const byteRate = sampleRate * numChannels * (bitsPerSample / 8);
+    const blockAlign = numChannels * (bitsPerSample / 8);
+    const header = Buffer.alloc(44);
+    header.write('RIFF', 0);
+    header.writeUInt32LE(36 + raw.byteLength, 4);
+    header.write('WAVE', 8);
+    header.write('fmt ', 12);
+    header.writeUInt32LE(16, 16);
+    header.writeUInt16LE(1, 20);
+    header.writeUInt16LE(numChannels, 22);
+    header.writeUInt32LE(sampleRate, 24);
+    header.writeUInt32LE(byteRate, 28);
+    header.writeUInt16LE(blockAlign, 32);
+    header.writeUInt16LE(bitsPerSample, 34);
+    header.write('data', 36);
+    header.writeUInt32LE(raw.byteLength, 40);
+    return Buffer.concat([header, raw]);
+  };
+
+  const isNotFoundOrUnsupported = (err: unknown): boolean => {
+    const msg = err instanceof Error ? err.message : String(err);
+    return (
+      msg.includes('404') ||
+      msg.includes('NOT_FOUND') ||
+      msg.includes('is not found') ||
+      msg.includes('not supported')
+    );
+  };
+
   const generationPromise = (async (): Promise<Buffer | null> => {
     try {
       return await runQueued(async () => {
-        for (const modelName of TTS_MODELS) {
-          const maxAttempts = 2;
+        // Strictly stay on the locked model once established so voice timbre NEVER changes mid-quiz
+        const candidateModels: readonly TtsModelName[] = lockedTtsModel
+          ? [lockedTtsModel]
+          : TTS_MODELS;
+
+        for (const modelName of candidateModels) {
+          const is25Preview = modelName === 'gemini-2.5-flash-preview-tts';
+          const maxAttempts = lockedTtsModel ? 3 : 2;
           for (let attempt = 1; attempt <= maxAttempts; attempt++) {
             try {
+              const part = is25Preview
+                ? {
+                    text: `Say in a bold, deep, powerful news anchor voice in ${languageName}: ${cleanText}`,
+                  }
+                : {
+                    text: cleanText,
+                    speechMetadata: {
+                      style: `Strictly single consistent speaker: deep, bold, authoritative baritone adult Indian male television quiz show anchor; maintain identical steady low pitch, timbre, and calm measured broadcast cadence across every clip; speak exclusively in ${languageName}.`,
+                    },
+                  };
+
               const response = await ttsAi.models.generateContent({
                 model: modelName,
                 contents: [
                   {
                     role: 'user',
-                    parts: [
-                      {
-                        text: cleanText,
-                        speechMetadata: {
-                          style: `Strictly single consistent speaker: deep, bold, authoritative baritone adult Indian male television quiz show anchor; maintain identical steady low pitch, timbre, and calm measured broadcast cadence across every clip; speak exclusively in ${languageName}.`,
-                        },
-                      },
-                    ],
+                    parts: [part],
                   },
                 ],
                 config: {
                   responseModalities: ['AUDIO'],
-                  seed: 42,
+                  ...(is25Preview ? {} : { seed: 42 }),
                   speechConfig: {
                     voiceConfig: {
                       prebuiltVoiceConfig: {
@@ -357,26 +465,33 @@ export async function synthesizeMaleAnchorSpeech(params: {
                 },
               });
 
-              const b64 = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+              const inlineData = response.candidates?.[0]?.content?.parts?.[0]?.inlineData;
+              const b64 = inlineData?.data;
               if (!b64) {
                 lastTtsError = `empty_audio(${modelName}): finishReason=${response.candidates?.[0]?.finishReason || 'unknown'}`;
                 if (attempt < maxAttempts) {
-                  await new Promise((r) => setTimeout(r, attempt * 350));
+                  await new Promise((r) => setTimeout(r, attempt * 400));
                   continue;
                 }
                 break;
               }
 
-              const audioBuffer = Buffer.from(b64, 'base64');
-              if (audioBuffer.byteLength < 1000) {
-                lastTtsError = `tiny_audio(${modelName}): ${audioBuffer.byteLength} bytes`;
+              const decodedBuffer = Buffer.from(b64, 'base64');
+              if (decodedBuffer.byteLength < 1000) {
+                lastTtsError = `tiny_audio(${modelName}): ${decodedBuffer.byteLength} bytes`;
                 if (attempt < maxAttempts) {
-                  await new Promise((r) => setTimeout(r, attempt * 350));
+                  await new Promise((r) => setTimeout(r, attempt * 400));
                   continue;
                 }
                 break;
               }
 
+              const audioBuffer = wrapRawPcmAsWavIfNeeded(decodedBuffer, inlineData?.mimeType);
+
+              // Lock this single model for the entire server session so voice never shifts across questions
+              if (!lockedTtsModel) {
+                lockedTtsModel = modelName;
+              }
               lastTtsError = '';
               setMemoryTtsCache(cacheKey, audioBuffer);
               await writePersistentTtsCache({
@@ -389,12 +504,27 @@ export async function synthesizeMaleAnchorSpeech(params: {
             } catch (err) {
               lastTtsError = err instanceof Error ? err.message : String(err);
               console.warn(`[Gemini TTS:${modelName}] Attempt ${attempt}/${maxAttempts} failed:`, err);
-              // On 429 quota/rate error, immediately switch to fallback TTS model instead of burning retries
+              if (isNotFoundOrUnsupported(err)) {
+                // Model unavailable on this endpoint — release lock if set and try next model
+                if (lockedTtsModel === modelName) {
+                  lockedTtsModel = null;
+                }
+                break;
+              }
               if (isQuotaOrRateLimit(err)) {
+                if (!lockedTtsModel) {
+                  // Still selecting initial working model: fall through immediately
+                  break;
+                }
+                // Already locked onto one voice model: wait briefly and retry same model instead of changing voice
+                if (attempt < maxAttempts) {
+                  await new Promise((r) => setTimeout(r, attempt * 900));
+                  continue;
+                }
                 break;
               }
               if (attempt < maxAttempts) {
-                await new Promise((r) => setTimeout(r, attempt * 400));
+                await new Promise((r) => setTimeout(r, attempt * 450));
               }
             }
           }

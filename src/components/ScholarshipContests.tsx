@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { api } from '../lib/api';
 import { LANG_LABELS, STAGE_I18N, type LangCode } from '../lib/i18n';
-import { primeMaleSpeech, stopSpeechReader } from '../lib/speechReader';
+import { preloadExamAnchorSpeechQueue, primeMaleSpeech, stopSpeechReader } from '../lib/speechReader';
 import { getTierFromFee, playStageOpeningChime, playStageTick, type StageTierTheme } from './StageEmblem';
 import { ExamOpeningCurtain } from './ExamOpeningCurtain';
 import {
@@ -129,6 +129,7 @@ export function ScholarshipContests({
   const [loadingId, setLoadingId] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [translatingLang, setTranslatingLang] = useState(false);
+  const [questionsLang, setQuestionsLang] = useState<LangCode>(lang);
   const [error, setError] = useState('');
   const [cameraErrorContestId, setCameraErrorContestId] = useState<string | null>(null);
   const autoExamSubmittedRef = useRef(false);
@@ -137,6 +138,7 @@ export function ScholarshipContests({
   const revealInFlightRef = useRef(false);
   const activeAnsweringMsRef = useRef(0);
   const answeringSegmentStartPerfRef = useRef<number | null>(null);
+  const examLangRef = useRef<LangCode>(lang);
 
   const stopCamera = useCallback(() => {
     setCameraStream((prev) => {
@@ -233,6 +235,8 @@ export function ScholarshipContests({
           tier,
           cameraRequired: requireCamera,
         });
+        examLangRef.current = lang;
+        setQuestionsLang(lang);
         setCurrentIdx(0);
         setAnswers({});
         setTimeSpent({});
@@ -267,10 +271,10 @@ export function ScholarshipContests({
   );
 
   // Re-translate active scholarship questions if user changes language mid-exam
-  const examLangRef = useRef<LangCode>(lang);
   useEffect(() => {
     if (!activeExam || activeExam.questions.length === 0) {
       examLangRef.current = lang;
+      setQuestionsLang(lang);
       return;
     }
     if (examLangRef.current === lang) return;
@@ -293,8 +297,11 @@ export function ScholarshipContests({
             }),
           };
         });
+        setQuestionsLang(lang);
       })
-      .catch(() => undefined)
+      .catch(() => {
+        if (!cancelled) setQuestionsLang(lang);
+      })
       .finally(() => {
         if (!cancelled) setTranslatingLang(false);
       });
@@ -302,6 +309,18 @@ export function ScholarshipContests({
       cancelled = true;
     };
   }, [lang, activeExam?.attemptId]);
+
+  const isLangSyncing = translatingLang || (Boolean(activeExam) && questionsLang !== lang);
+
+  // Sequentially preload all active exam questions' Charon WAVs during the 60s opening curtain
+  useEffect(() => {
+    if (!activeExam || activeExam.questions.length === 0 || isLangSyncing) return;
+    return preloadExamAnchorSpeechQueue({
+      questions: activeExam.questions,
+      lang,
+      questionsPerRound: activeExam.questionsPerRound,
+    });
+  }, [activeExam?.attemptId, activeExam?.questions, lang, isLangSyncing]);
 
   // Sync WebSocket lobby updates into activeLobby state
   useEffect(() => {
@@ -492,6 +511,28 @@ export function ScholarshipContests({
 
     const picked = answers[currentQ._id] ?? null;
     const shouldEndExam = remainingSec <= 0 || currentIdx >= activeExam.questions.length - 1;
+    let revealWindowClosed = false;
+
+    if (revealAdvanceTimerRef.current) {
+      window.clearTimeout(revealAdvanceTimerRef.current);
+    }
+
+    // Start guaranteed 2.6s auto-advance timer immediately so slow/offline reveal API never blocks next question
+    revealAdvanceTimerRef.current = window.setTimeout(() => {
+      revealWindowClosed = true;
+      revealInFlightRef.current = false;
+      setRevealResult(null);
+      if (shouldEndExam) {
+        if (!autoExamSubmittedRef.current) {
+          autoExamSubmittedRef.current = true;
+          void submitExam();
+        }
+      } else {
+        setCurrentIdx((i) => Math.min(activeExam.questions.length - 1, i + 1));
+        setQuestionRemainSec(activeExam.perQuestionSec);
+        setAnchorPhase('speaking');
+      }
+    }, 2600);
 
     void api.exams
       .revealQuestion(activeExam.attemptId, {
@@ -500,29 +541,15 @@ export function ScholarshipContests({
         lang,
       })
       .then((res) => {
-        setRevealResult(res);
+        if (!revealWindowClosed) {
+          setRevealResult(res);
+        }
       })
       .catch(() => {
-        // Proceed cleanly even if single reveal request fails
-      })
-      .finally(() => {
-        revealAdvanceTimerRef.current = window.setTimeout(() => {
-          revealInFlightRef.current = false;
-          setRevealResult(null);
-          if (shouldEndExam) {
-            if (!autoExamSubmittedRef.current) {
-              autoExamSubmittedRef.current = true;
-              void submitExam();
-            }
-          } else {
-            setCurrentIdx((i) => Math.min(activeExam.questions.length - 1, i + 1));
-            setQuestionRemainSec(activeExam.perQuestionSec);
-            setAnchorPhase('speaking');
-          }
-        }, 2600);
+        // Proceed cleanly even if single reveal request fails/times out
       });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [remainingSec, questionRemainSec, activeExam, isStrictAnchorFlow, anchorPhase, cameraPaused, submitting, currentIdx, answers, lang]);
+  }, [remainingSec, questionRemainSec, activeExam, preStartPhase, isStrictAnchorFlow, anchorPhase, cameraPaused, submitting, currentIdx, answers, lang]);
 
   function recordTime(qId: string) {
     const delta = Math.max(1, Math.round((Date.now() - questionStartTs) / 1000));
@@ -677,7 +704,7 @@ export function ScholarshipContests({
           error={error}
           isPracticeMode={false}
           paused={isPreStartActive}
-          translatingLang={translatingLang}
+          translatingLang={isLangSyncing}
           anchorPhase={isStrictAnchorFlow ? anchorPhase : undefined}
           revealedInfo={isStrictAnchorFlow ? revealResult : null}
           lockSelectionOnPick={isStrictAnchorFlow}

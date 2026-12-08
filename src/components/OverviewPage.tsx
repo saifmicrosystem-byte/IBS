@@ -571,17 +571,17 @@ export function OverviewPage({
         </button>
       </section>
 
-      {/* 5B. Refer & Earn Badge + 3-Level Commission Chart (Home Showcase) */}
-      <section aria-label="Refer and Earn Program" className="pt-3 sm:pt-4">
-        <div className="ibs-ref-card ibs-ref-card-3 pt-5 sm:pt-6 pb-3.5 sm:pb-4 px-2.5 sm:px-5 space-y-3">
+      {/* 5B. Refer Others Badge + 3-Level Education Outreach Rewards Showcase */}
+      <section aria-label="Education Outreach Rewards Program" className="pt-4 sm:pt-5">
+        <div className="ibs-ref-card ibs-ref-card-3 pt-6 sm:pt-6 pb-3.5 sm:pb-4 px-2.5 sm:px-5 space-y-3">
           {/* Interactive Overlapping Crown Badge */}
           <button
             type="button"
             onClick={handleReferBadgeClick}
-            className="absolute -top-3 sm:-top-3.5 left-1/2 -translate-x-1/2 z-10 ibs-ref-chip-3 rounded-full px-3.5 sm:px-5 py-1 text-[11px] sm:text-xs font-extrabold text-[#1f1200] inline-flex items-center gap-1.5 whitespace-nowrap shadow-[0_0_16px_rgba(245,158,11,0.85)] hover:brightness-110 transition-all cursor-pointer"
+            className="absolute -top-3.5 sm:-top-3.5 left-1/2 -translate-x-1/2 z-10 ibs-ref-chip-3 w-max max-w-[92%] rounded-full px-3 sm:px-5 py-1 text-[10px] sm:text-xs font-extrabold text-[#1f1200] inline-flex items-center justify-center gap-1.5 text-center leading-tight shadow-[0_0_16px_rgba(245,158,11,0.85)] hover:brightness-110 transition-all cursor-pointer"
           >
             <Gift className="w-3.5 h-3.5 shrink-0" />
-            <span>Refer &amp; Earn</span>
+            <span>Refer others to help shape India&apos;s future.</span>
           </button>
 
           {/* Header & Primary Action CTA */}
@@ -589,13 +589,13 @@ export function OverviewPage({
             <div className="flex items-center gap-2.5 min-w-0">
               <img
                 src={refFeatRewardsImg}
-                alt="Refer and Earn Commission Trophy"
+                alt="Education Outreach Rewards Trophy"
                 referrerPolicy="no-referrer"
                 className="w-10 h-9 sm:w-12 sm:h-10 object-contain shrink-0"
               />
               <div className="min-w-0">
                 <h2 className="text-sm sm:text-lg font-extrabold text-white leading-tight text-balance">
-                  Earn Up to <span className="italic text-[#ffd84a] tabular-nums">{total3TierPct}%</span> Team Commission
+                  Get Up to <span className="italic text-[#ffd84a] tabular-nums">{total3TierPct}%</span> Education Outreach Rewards
                 </h2>
                 <p className="text-[11px] sm:text-xs text-[#fde68a] leading-snug">
                   {user
@@ -612,7 +612,7 @@ export function OverviewPage({
               onClick={handleReferBadgeClick}
               className="ibs-ref-join-3 min-h-[40px] sm:min-h-[44px] rounded-full px-4 py-2 text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 hover:brightness-105 active:translate-y-[1px] transition-all"
             >
-              <span>{user ? 'Get Referral Link' : 'Refer & Earn · Sign Up'}</span>
+              <span>{user ? 'Get Referral Link' : 'Refer & Sign Up'}</span>
               <span aria-hidden="true">→</span>
             </button>
           </div>
@@ -793,9 +793,9 @@ export function OverviewPage({
                 <div className="min-w-0">
                   <h3
                     id="home-referral-modal-title"
-                    className="stage-heading font-display text-lg font-black truncate"
+                    className="stage-heading font-display text-base sm:text-lg font-black leading-snug"
                   >
-                    Refer &amp; Earn Invite Link
+                    Refer others to help shape India&apos;s future.
                   </h3>
                   <p className="text-[11px] text-[#cbd5ff] leading-snug">
                     {getReferralLevelTitle(1)}: {tier1Pct}% · {getReferralLevelTitle(2)}: {tier2Pct}% · {getReferralLevelTitle(3)}: {tier3Pct}%

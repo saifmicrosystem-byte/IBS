@@ -1,13 +1,16 @@
 import { SPEECH_PHRASES, type LangCode } from './i18n.ts';
 
-const MATH_WORDS_BY_LANG: Record<LangCode, { times: string; root: string }> = {
-  en: { times: ' times ', root: ' square root of ' },
-  hi: { times: ' गुणा ', root: ' वर्गमूल ' },
-  bn: { times: ' গুণ ', root: ' বর্গমূল ' },
-  as: { times: ' গুণ ', root: ' বৰ্গমূল ' },
-  or: { times: ' ଗୁଣନ ', root: ' ବର୍ଗମୂଳ ' },
-  ta: { times: ' பெருக்கல் ', root: ' வர்க்கமூலம் ' },
-  te: { times: ' గుణకారం ', root: ' వర్గమూలం ' },
+const MATH_WORDS_BY_LANG: Record<
+  LangCode,
+  { times: string; root: string; divide: string; minus: string; squared: string; cubed: string; power: string }
+> = {
+  en: { times: ' times ', root: ' square root of ', divide: ' divided by ', minus: ' minus ', squared: ' squared ', cubed: ' cubed ', power: ' to the power ' },
+  hi: { times: ' गुणा ', root: ' वर्गमूल ', divide: ' भाग ', minus: ' घटाव ', squared: ' वर्ग ', cubed: ' घन ', power: ' की घात ' },
+  bn: { times: ' গুণ ', root: ' বর্গমূল ', divide: ' ভাগ ', minus: ' বিয়োগ ', squared: ' বর্গ ', cubed: ' ঘন ', power: ' এর ঘাত ' },
+  as: { times: ' গুণ ', root: ' বৰ্গমূল ', divide: ' হৰণ ', minus: ' বিয়োগ ', squared: ' বৰ্গ ', cubed: ' ঘন ', power: ' ৰ ঘাত ' },
+  or: { times: ' ଗୁଣନ ', root: ' ବର୍ଗମୂଳ ', divide: ' ହରଣ ', minus: ' ବିୟୋଗ ', squared: ' ବର୍ଗ ', cubed: ' ଘନ ', power: ' ର ଘାତ ' },
+  ta: { times: ' பெருக்கல் ', root: ' வர்க்கமூலம் ', divide: ' வகுத்தல் ', minus: ' கழித்தல் ', squared: ' வர்க்கம் ', cubed: ' கனம் ', power: ' அடுக்கு ' },
+  te: { times: ' గుణకారం ', root: ' వర్గమూలం ', divide: ' భాగాహారం ', minus: ' తీసివేత ', squared: ' వర్గం ', cubed: ' ఘనం ', power: ' ఘాతం ' },
 };
 
 export function cleanTextForSpeech(raw: string, lang: LangCode): string {
@@ -36,12 +39,18 @@ export function cleanTextForSpeech(raw: string, lang: LangCode): string {
 
   const mathWords = MATH_WORDS_BY_LANG[lang] || MATH_WORDS_BY_LANG.hi;
   return raw
+    .replace(/\^2\b/g, mathWords.squared)
+    .replace(/\^3\b/g, mathWords.cubed)
+    .replace(/\^/g, mathWords.power)
     .replace(/√/g, mathWords.root)
     .replace(/⇒/g, ', ')
     .replace(/≡/g, ' = ')
     .replace(/×/g, mathWords.times)
-    .replace(/÷/g, ' / ')
-    .replace(/−/g, ' - ')
+    .replace(/÷/g, mathWords.divide)
+    .replace(/−/g, mathWords.minus)
+    .replace(/≤/g, ' <= ')
+    .replace(/≥/g, ' >= ')
+    .replace(/≠/g, ' != ')
     .replace(/[_•]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();

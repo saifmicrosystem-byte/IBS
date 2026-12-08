@@ -825,4 +825,37 @@ export const QUESTION_TRANSLATIONS_PART2: Record<string, QuestionTranslationEntr
       explanation: 'I = V / R; R స్థిరంగా ఉన్నప్పుడు V రెట్టింపు అయితే కరెంట్ I రెట్టింపు అవుతుంది.',
     },
   },
+
+  'If MERIT is coded as NFUJU (wait: +1, +0? Let us check: M→N, E→F, R→T, I→L, T→Y (+1,+1,+2,+3,+5)), how is PULSE coded?': {
+    hi: {
+      prompt: 'यदि कूट नियम +1, +1, +2, +3, +5 के अनुसार MERIT को कोडित किया जाता है, तो इसी नियम से PULSE को कैसे कोडित किया जाएगा?',
+      options: ['QVNXJ', 'QUNXJ', 'QVNWJ', 'QVMWJ'],
+      explanation: 'P+1=Q, U+1=V, L+2=N, S+3=V, E+5=J के क्रम से सही कूट प्राप्त होता है।',
+    },
+    bn: {
+      prompt: 'যদি +1, +1, +2, +3, +5 সংকেত নিয়মে MERIT লেখা হয়, তবে একই নিয়মে PULSE-কে কীভাবে লেখা হবে?',
+      options: ['QVNXJ', 'QUNXJ', 'QVNWJ', 'QVMWJ'],
+      explanation: 'P+1=Q, U+1=V, L+2=N, S+3=V, E+5=J ক্রম অনুসারে সংকেত নির্ণয় করা হয়েছে।',
+    },
+    as: {
+      prompt: 'যদি +1, +1, +2, +3, +5 সংকেত নিয়ম অনুসৰি MERIT লিখা হয়, তেন্তে PULSE কেনেকৈ লিখা হ’ব?',
+      options: ['QVNXJ', 'QUNXJ', 'QVNWJ', 'QVMWJ'],
+      explanation: 'P+1=Q, U+1=V, L+2=N, S+3=V, E+5=J ক্ৰম অনুসৰি সংকেত পোৱা যায়।',
+    },
+    or: {
+      prompt: 'ଯଦି +1, +1, +2, +3, +5 କୋଡ୍ ନିୟମରେ MERIT ଲେଖାଯାଏ, ତେବେ PULSE କିପରି ଲେଖାଯିବ?',
+      options: ['QVNXJ', 'QUNXJ', 'QVNWJ', 'QVMWJ'],
+      explanation: 'P+1=Q, U+1=V, L+2=N, S+3=V, E+5=J କ୍ରମରେ ସଠିକ୍ କୋଡ୍ ମିଳିଥାଏ।',
+    },
+    ta: {
+      prompt: '+1, +1, +2, +3, +5 என்ற குறியீட்டு விதியின்படி MERIT எழுதப்பட்டால், PULSE எவ்வாறு குறியிடப்படும்?',
+      options: ['QVNXJ', 'QUNXJ', 'QVNWJ', 'QVMWJ'],
+      explanation: 'P+1=Q, U+1=V, L+2=N, S+3=V, E+5=J என்ற வரிசையில் குறியீடு பெறப்படுகிறது.',
+    },
+    te: {
+      prompt: '+1, +1, +2, +3, +5 కోడ్ నియమం ప్రకారం MERIT రాయబడితే, PULSE ఎలా కోడ్ చేయబడుతుంది?',
+      options: ['QVNXJ', 'QUNXJ', 'QVNWJ', 'QVMWJ'],
+      explanation: 'P+1=Q, U+1=V, L+2=N, S+3=V, E+5=J క్రమంలో కోడ్ లభిస్తుంది.',
+    },
+  },
 };
