@@ -6,6 +6,7 @@ import {
   Clock,
   Copy,
   Gift,
+  Lock,
   Share2,
   ShieldCheck,
   Trophy,
@@ -21,6 +22,7 @@ interface RewardsReferralPageProps {
   user: UserProfile | null;
   onOpenAuth: () => void;
   onProfileUpdated: () => void;
+  onUnlock100Package?: () => void;
   lastRealtimeTick: number;
 }
 
@@ -28,6 +30,7 @@ export function RewardsReferralPage({
   user,
   onOpenAuth,
   onProfileUpdated,
+  onUnlock100Package,
   lastRealtimeTick,
 }: RewardsReferralPageProps) {
   const [dashboard, setDashboard] = useState<ReferralDashboardData | null>(null);
@@ -35,6 +38,11 @@ export function RewardsReferralPage({
     enabled: boolean;
     maxLevels: number;
     levelPercents: number[];
+    sponsorEnabled: boolean;
+    sponsorPercent: number;
+    incomeShareEnabled: boolean;
+    incomeShareMaxLevels: number;
+    incomeSharePercents: number[];
     rankRewardsEnabled: boolean;
     rankTiers: RankRewardTier[];
   } | null>(null);
@@ -78,9 +86,10 @@ export function RewardsReferralPage({
     void loadData();
   }, [loadData, lastRealtimeTick]);
 
+  const isReferralUnlocked = Boolean(dashboard?.referralUnlocked && dashboard?.referralCode);
   const referralUrl =
-    typeof window !== 'undefined' && dashboard?.referralCode
-      ? `${window.location.origin}/?ref=${encodeURIComponent(dashboard.referralCode)}`
+    typeof window !== 'undefined' && isReferralUnlocked
+      ? `${window.location.origin}/?ref=${encodeURIComponent(dashboard!.referralCode)}`
       : '';
 
   async function copyValue(value: string, type: 'code' | 'link') {
@@ -199,7 +208,7 @@ export function RewardsReferralPage({
             onClick={onOpenAuth}
             className="stage-btn-gold min-h-[46px] px-5 py-2.5 text-xs sm:text-sm shrink-0"
           >
-            Sign In to Get Your Referral Link
+            Sign In to View Rewards &amp; Referral Plan
           </button>
         ) : (
           <div className="stage-3d-tile px-4 py-2.5 text-right shrink-0">
@@ -229,14 +238,31 @@ export function RewardsReferralPage({
           </div>
 
           <div
-            className={`grid grid-cols-1 ${
-              activeConfig.maxLevels <= 3 ? 'sm:grid-cols-3' : 'sm:grid-cols-2 lg:grid-cols-5'
+            className={`grid grid-cols-2 ${
+              activeConfig.sponsorEnabled
+                ? activeConfig.maxLevels <= 3
+                  ? 'sm:grid-cols-4'
+                  : 'lg:grid-cols-6'
+                : activeConfig.maxLevels <= 3
+                ? 'sm:grid-cols-3'
+                : 'lg:grid-cols-5'
             } gap-2.5`}
           >
+            {activeConfig.sponsorEnabled && (
+              <div className="stage-subcard p-3 text-center border-[#22c55e]/55 bg-[#1faa59]/10">
+                <p className="text-xs font-mono font-bold text-[#86efac]">
+                  Sponsor Income
+                </p>
+                <p className="font-mono text-xl font-black text-[#4ade80] tabular-nums mt-0.5">
+                  {activeConfig.sponsorPercent}%
+                </p>
+                <p className="text-[10px] text-[#cbd5ff]">Direct Referrer</p>
+              </div>
+            )}
             {activeConfig.levelPercents.slice(0, activeConfig.maxLevels).map((pct, idx) => (
               <div key={idx} className="stage-subcard p-3 text-center">
                 <p className="text-xs font-mono font-bold text-[#cbd5ff]">
-                  {getReferralLevelTitle(idx + 1)}
+                  Level {idx + 1} · {getReferralLevelTitle(idx + 1)}
                 </p>
                 <p className="font-mono text-xl font-black text-[#ffd45a] tabular-nums mt-0.5">
                   {pct}%
@@ -244,6 +270,27 @@ export function RewardsReferralPage({
               </div>
             ))}
           </div>
+
+          {activeConfig.incomeShareEnabled && (
+            <div className="stage-subcard p-3.5 border-[#c084fc]/50 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs sm:text-sm font-extrabold text-[#e9d5ff]">
+                  Team Monthly Income Share ({activeConfig.incomeShareMaxLevels} Levels)
+                </p>
+                <span className="text-[11px] font-mono text-[#ffd45a]">
+                  Income on Team Member&apos;s Income
+                </span>
+              </div>
+              <p className="text-xs text-[#cbd5ff]">
+                For example, if a team member earns ₹100 in a month, their upline receives{' '}
+                {activeConfig.incomeSharePercents
+                  .slice(0, activeConfig.incomeShareMaxLevels)
+                  .map((p, i) => `Level ${i + 1}: ${p}%`)
+                  .join(' · ')}{' '}
+                distributed automatically across upline levels.
+              </p>
+            </div>
+          )}
         </section>
       )}
 
@@ -254,24 +301,28 @@ export function RewardsReferralPage({
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
             <div className="stage-card p-4">
               <div className="flex items-center justify-between text-xs text-[#b9c3ff]">
-                <span>Wallet Balance</span>
+                <span>Withdrawable Wallet</span>
                 <Wallet className="w-4 h-4 text-[#4ade80]" />
               </div>
               <p className="font-mono text-2xl font-black text-[#4ade80] tabular-nums mt-1.5">
                 ₹{dashboard.walletBalanceInr.toLocaleString('en-IN')}
               </p>
-              <p className="text-[11px] text-[#b9c3ff] mt-0.5">Available balance</p>
+              <p className="text-[11px] text-[#b9c3ff] mt-0.5 tabular-nums">
+                Check-in Bonus: ₹{(dashboard.bonusBalanceInr ?? user.bonusBalanceInr ?? 0).toLocaleString('en-IN')} (Entry Only)
+              </p>
             </div>
 
             <div className="stage-card p-4">
               <div className="flex items-center justify-between text-xs text-[#b9c3ff]">
-                <span>Referral Income</span>
+                <span>Referral &amp; Share Income</span>
                 <Gift className="w-4 h-4 text-[#ffd45a]" />
               </div>
               <p className="font-mono text-2xl font-black text-[#ffd45a] tabular-nums mt-1.5">
                 ₹{dashboard.totalReferralEarnedInr.toLocaleString('en-IN')}
               </p>
-              <p className="text-[11px] text-[#b9c3ff] mt-0.5">From paid team quizzes</p>
+              <p className="text-[11px] text-[#b9c3ff] mt-0.5 tabular-nums">
+                This Month ₹{(dashboard.thisMonthEarningInr ?? 0).toLocaleString('en-IN')} · Share ₹{(dashboard.totalIncomeShareEarnedInr ?? 0).toLocaleString('en-IN')}
+              </p>
             </div>
 
             <div className="stage-card p-4">
@@ -308,7 +359,7 @@ export function RewardsReferralPage({
                   Withdraw Wallet Balance (UPI / Bank)
                 </h2>
                 <p className="text-xs text-[#b9c3ff]">
-                  Minimum withdrawal ₹50. Admin sends payout directly to your UPI ID or Bank Account and updates status live.
+                  Minimum withdrawal ₹50. Only referral &amp; rank rewards are withdrawable; Daily Check-in Bonus Coins (₹{(dashboard.bonusBalanceInr ?? user.bonusBalanceInr ?? 0).toLocaleString('en-IN')}) are non-withdrawable and apply only to Paid Contest Entries.
                 </p>
               </div>
               <div className="stage-subcard px-3.5 py-2 text-right tabular-nums">
@@ -539,57 +590,84 @@ export function RewardsReferralPage({
               )}
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
-              <div className="md:col-span-4 stage-subcard p-3 flex items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <p className="text-[10px] font-mono text-[#b9c3ff] uppercase">Referral Code</p>
-                  <p className="font-mono text-base font-black text-[#ffd45a] tracking-wider">
-                    {dashboard.referralCode}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => void copyValue(dashboard.referralCode, 'code')}
-                  className="stage-btn min-h-[38px] px-3 py-1.5 text-xs inline-flex items-center gap-1.5 shrink-0"
-                >
-                  {copiedType === 'code' ? (
-                    <Check className="w-3.5 h-3.5 text-[#4ade80]" />
-                  ) : (
-                    <Copy className="w-3.5 h-3.5 text-[#ffd45a]" />
-                  )}
-                  <span>{copiedType === 'code' ? 'Copied' : 'Copy'}</span>
-                </button>
-              </div>
-
-              <div className="md:col-span-8 stage-subcard p-3 flex items-center justify-between gap-2">
-                <div className="min-w-0 flex-1">
-                  <p className="text-[10px] font-mono text-[#b9c3ff] uppercase">Invite Link</p>
-                  <p className="font-mono text-xs text-white truncate">{referralUrl}</p>
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
+            {isReferralUnlocked ? (
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
+                <div className="md:col-span-4 stage-subcard p-3 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-[10px] font-mono text-[#b9c3ff] uppercase">Referral Code</p>
+                    <p className="font-mono text-base font-black text-[#ffd45a] tracking-wider">
+                      {dashboard.referralCode}
+                    </p>
+                  </div>
                   <button
                     type="button"
-                    onClick={() => void copyValue(referralUrl, 'link')}
-                    className="stage-btn min-h-[38px] px-3 py-1.5 text-xs inline-flex items-center gap-1"
+                    onClick={() => void copyValue(dashboard.referralCode, 'code')}
+                    className="stage-btn min-h-[38px] px-3 py-1.5 text-xs inline-flex items-center gap-1.5 shrink-0"
                   >
-                    {copiedType === 'link' ? (
+                    {copiedType === 'code' ? (
                       <Check className="w-3.5 h-3.5 text-[#4ade80]" />
                     ) : (
-                      <Copy className="w-3.5 h-3.5" />
+                      <Copy className="w-3.5 h-3.5 text-[#ffd45a]" />
                     )}
-                    <span>{copiedType === 'link' ? 'Copied' : 'Link'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleShare()}
-                    className="stage-btn-gold min-h-[38px] px-3.5 py-1.5 text-xs inline-flex items-center gap-1.5"
-                  >
-                    <Share2 className="w-3.5 h-3.5" />
-                    <span>Share</span>
+                    <span>{copiedType === 'code' ? 'Copied' : 'Copy'}</span>
                   </button>
                 </div>
+
+                <div className="md:col-span-8 stage-subcard p-3 flex items-center justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[10px] font-mono text-[#b9c3ff] uppercase">Invite Link</p>
+                    <p className="font-mono text-xs text-white truncate">{referralUrl}</p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => void copyValue(referralUrl, 'link')}
+                      className="stage-btn min-h-[38px] px-3 py-1.5 text-xs inline-flex items-center gap-1"
+                    >
+                      {copiedType === 'link' ? (
+                        <Check className="w-3.5 h-3.5 text-[#4ade80]" />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5" />
+                      )}
+                      <span>{copiedType === 'link' ? 'Copied' : 'Link'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleShare()}
+                      className="stage-btn-gold min-h-[38px] px-3.5 py-1.5 text-xs inline-flex items-center gap-1.5"
+                    >
+                      <Share2 className="w-3.5 h-3.5" />
+                      <span>Share</span>
+                    </button>
+                  </div>
+                </div>
               </div>
-            </div>
+            ) : (
+              <div className="stage-subcard p-4 border-[#f59e0b]/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <div className="w-9 h-9 rounded-xl bg-[#f5c542]/15 border border-[#f5c542]/60 text-[#ffd45a] flex items-center justify-center shrink-0">
+                    <Lock className="w-4 h-4" />
+                  </div>
+                  <div className="space-y-0.5 min-w-0">
+                    <p className="text-xs sm:text-sm font-extrabold text-[#ffd45a]">
+                      Referral Link Locked — ₹100 Package Required
+                    </p>
+                    <p className="text-xs text-[#dbeafe] leading-relaxed">
+                      Purchase the ₹100 Diamond Scholarship Package to unlock your personal referral code and invite link. Your referral link activates immediately after payment verification.
+                    </p>
+                  </div>
+                </div>
+                {onUnlock100Package && (
+                  <button
+                    type="button"
+                    onClick={onUnlock100Package}
+                    className="stage-btn-gold min-h-[42px] px-4 py-2 text-xs font-extrabold whitespace-nowrap shrink-0"
+                  >
+                    Buy ₹100 Package →
+                  </button>
+                )}
+              </div>
+            )}
 
             {dashboard.canBindReferralOnce && (
               <form
@@ -658,7 +736,10 @@ export function RewardsReferralPage({
               if (!currentLevelData || currentLevelData.members.length === 0) {
                 return (
                   <div className="stage-subcard p-6 text-center text-xs text-[#b9c3ff]">
-                    No members in {getReferralLevelTitle(activeLevelTab)} yet. Share your referral link to grow your team!
+                    No members in {getReferralLevelTitle(activeLevelTab)} yet.{' '}
+                    {isReferralUnlocked
+                      ? 'Share your referral link to grow your team!'
+                      : 'Activate the ₹100 package to unlock your referral link and grow your team!'}
                   </div>
                 );
               }
@@ -768,12 +849,22 @@ export function RewardsReferralPage({
                 >
                   <div className="min-w-0">
                     <p className="text-sm font-bold text-white truncate">
-                      {row.entryType === 'rank_reward'
+                      {row.entryType === 'sponsor_income'
+                        ? `🤝 Sponsor Income (${row.percent}%) · ${row.sourceUserName}`
+                        : row.entryType === 'income_override'
+                        ? `💫 Team Income Share L${row.level} (${row.percent}%) · ${row.sourceUserName}`
+                        : row.entryType === 'rank_reward'
                         ? `🏆 Rank Bonus: ${row.rankTitle || row.contestTitle}`
                         : row.entryType === 'withdrawal_request'
                         ? `💸 Withdrawal Requested`
                         : row.entryType === 'withdrawal_refund'
                         ? `↩️ Withdrawal Refunded`
+                        : row.entryType === 'checkin_bonus'
+                        ? `🪙 Daily Check-In Bonus Coin (${row.contestTitle || 'Entry Only'})`
+                        : row.entryType === 'contest_entry_bonus'
+                        ? `🎟️ Bonus Coins Used · ${row.contestTitle || 'Paid Contest Entry'}`
+                        : row.entryType === 'contest_bonus_refund'
+                        ? `↩️ Bonus Coins Refunded · ${row.contestTitle || 'Contest'}`
                         : row.entryType === 'admin_adjustment'
                         ? `⚙️ ${row.contestTitle || 'Admin Adjustment'}`
                         : `${getReferralLevelTitle(row.level)} (${row.percent}%) · ${row.sourceUserName}`}

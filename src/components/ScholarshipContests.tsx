@@ -871,7 +871,7 @@ export function ScholarshipContests({
                 ) : (
                   <div className="w-full h-full flex flex-col items-center justify-center text-[#b9c3ff] text-xs gap-1.5">
                     <Camera className="w-7 h-7 opacity-45" />
-                    <span>{cameraRequired ? 'Starting camera...' : 'Demo / No-Camera Mode'}</span>
+                    <span>{cameraRequired ? 'Starting camera...' : 'Standard Mode (Camera Optional)'}</span>
                   </div>
                 )}
                 <span
@@ -879,7 +879,7 @@ export function ScholarshipContests({
                     cameraStream ? 'bg-[#e03144]' : 'bg-[#0a1580]/90 border border-[#f5c542]/50'
                   }`}
                 >
-                  {cameraStream ? '● CAMERA READY' : '● DEMO MODE'}
+                  {cameraStream ? '● CAMERA READY' : '● STANDARD MODE'}
                 </span>
                 <span className="absolute right-2.5 bottom-2 px-2 py-0.5 rounded-md bg-black/70 text-[10px] font-mono text-[#ffd45a]">
                   +{contest.marksPerQuestion} / -{contest.negativeMarking} · {contest.durationMinutes}m
@@ -976,18 +976,28 @@ export function ScholarshipContests({
     );
   }
 
-  // 3. Result Card (#s-res) with 5-Question Scorecard & 100-User Batch Status
+  // 3. Result Card (#s-res) with 5-Question Scorecard & 4-Level Tournament Status
   if (examResult) {
     const hasMatrix = examResult.breakdown.length > 5;
     const batchNo = examResult.batchNumber ?? 1;
     const batchFill = examResult.batchFilledCount ?? 1;
+    const resultLevel = examResult.level ?? 1;
+    const isFinalStage = resultLevel >= 4;
+    const targetBatchSize = resultLevel >= 2 ? 10 : 100;
+    const awardInr = examResult.scholarshipAwardInr ?? 0;
+    const isPositiveOutcome =
+      Boolean(examResult.qualifiedNextLevel) || (isFinalStage && Boolean(examResult.batchComplete) && awardInr > 0);
 
     return (
       <div className="max-w-[780px] mx-auto px-3.5 sm:px-6 py-6 space-y-5">
         <section className="stage-3d-slab p-6 text-center space-y-4">
           <div className="text-6xl trophy-pop">🏆</div>
           <h1 className="stage-heading font-display text-2xl sm:text-3xl font-black">
-            Official Exam Scorecard {examResult.level && examResult.level > 1 ? `(Level ${examResult.level})` : ''}
+            {isFinalStage
+              ? 'Official Exam Scorecard (Level 4 Finale)'
+              : resultLevel > 1
+              ? `Official Exam Scorecard (Level ${resultLevel})`
+              : 'Official Exam Scorecard'}
           </h1>
           <div className="font-mono text-4xl font-black text-[#f5c542] tabular-nums">
             {examResult.score} / {examResult.maxScore}
@@ -1002,7 +1012,7 @@ export function ScholarshipContests({
 
           <div
             className={`stage-subcard p-3.5 text-xs sm:text-sm font-semibold ${
-              examResult.qualifiedNextLevel
+              isPositiveOutcome
                 ? 'border-[#4ade80] bg-[#1faa59]/20 text-[#b9ffd2]'
                 : examResult.batchComplete
                 ? 'border-[#ff6b7a]/70 bg-[#8e1020]/30 text-[#ffe4e6]'
@@ -1010,18 +1020,38 @@ export function ScholarshipContests({
             }`}
           >
             {examResult.batchComplete ? (
-              examResult.qualifiedNextLevel ? (
+              isFinalStage ? (
                 <p>
-                  ✔ Selected in Top 10 of Batch #{batchNo} (100/100)! Next Level is now unlocked for you.
+                  🏆 Level 4 Grand Finale Complete! Rank #{examResult.rank ?? 1} of 10 Finalists — Scholarship Prize:{' '}
+                  <strong className="text-[#ffd45a] tabular-nums">₹{awardInr.toLocaleString('en-IN')}</strong>
+                </p>
+              ) : examResult.qualifiedNextLevel ? (
+                <p>
+                  🏆 Level {resultLevel} Batch #{batchNo} Champion (Rank #1)! Level {resultLevel + 1} is now unlocked for you.
+                </p>
+              ) : resultLevel === 1 ? (
+                <p>
+                  Batch #{batchNo} Complete — Top 10 were shortlisted and only Rank #1 Winner from Top 10 advances to Level 2.
                 </p>
               ) : (
                 <p>
-                  Batch #{batchNo} Complete (100/100) — Only Top 10 fastest accurate scholars advance to the Next Level.
+                  Level {resultLevel} Batch #{batchNo} Complete — Only Rank #1 Winner of 10 advances to Level {resultLevel + 1}.
                 </p>
               )
+            ) : isFinalStage ? (
+              <p>
+                Level 4 Grand Finale Batch #{batchNo}:{' '}
+                <strong className="text-[#ffd45a] tabular-nums">{batchFill} / 10</strong> Finalists Completed — Rank #1–#10 Scholarship Prizes unlock automatically at 10/10!
+              </p>
+            ) : resultLevel === 1 ? (
+              <p>
+                Batch #{batchNo} Progress:{' '}
+                <strong className="text-[#ffd45a] tabular-nums">{batchFill} / {targetBatchSize}</strong> Paid Participants Completed. Top 10 will be shortlisted and Rank #1 Winner advances to Level 2!
+              </p>
             ) : (
               <p>
-                Batch #{batchNo} Progress: <strong className="text-[#ffd45a] tabular-nums">{batchFill} / 100</strong> Paid Participants Completed. Top 10 fastest accurate users will advance to the Next Level as soon as 100 users complete!
+                Level {resultLevel} Batch #{batchNo} Progress:{' '}
+                <strong className="text-[#ffd45a] tabular-nums">{batchFill} / {targetBatchSize}</strong> Winners Completed. Rank #1 Winner advances to Level {resultLevel + 1}!
               </p>
             )}
           </div>
@@ -1044,7 +1074,7 @@ export function ScholarshipContests({
           </div>
 
           <div className="space-y-2.5 pt-2">
-            {examResult.qualifiedNextLevel && (
+            {examResult.qualifiedNextLevel && resultLevel < 4 && (
               <button
                 type="button"
                 onClick={() => {
@@ -1053,7 +1083,7 @@ export function ScholarshipContests({
                 }}
                 className="stage-btn-gold w-full min-h-[48px] py-3 text-sm font-black"
               >
-                🚀 Enter Next Level (Level {(examResult.level ?? 1) + 1}) Exam →
+                🚀 Enter Next Level (Level {resultLevel + 1}) Exam →
               </button>
             )}
             <button
@@ -1157,7 +1187,7 @@ export function ScholarshipContests({
               ₹{contest.entryFeeInr}
             </span>
             <p className="text-[11px] font-mono text-[#b9c3ff] tabular-nums mt-0.5">
-              {rounds > 1 ? `${rounds}R × ${qPerRound}Q (${contest.questionCount} Qs)` : `${contest.questionCount || 5} Qs · Top 10 / 100 Advance`} · {contest.durationMinutes}m
+              {rounds > 1 ? `${rounds}R × ${qPerRound}Q (${contest.questionCount} Qs)` : `${contest.questionCount || 5} Qs · L1 (100→10→1) · L2–3 (10→1) · L4 Prizes`} · {contest.durationMinutes}m
             </p>
           </div>
         </div>
@@ -1299,7 +1329,7 @@ export function ScholarshipContests({
                   >
                     <Trophy className="w-4 h-4 shrink-0" />
                     <span>
-                      View 100-User Batch Leaderboard ({contest.activeBatchFilledCount ?? 0}/100)
+                      View Batch Leaderboard ({contest.activeBatchFilledCount ?? 0}/100)
                     </span>
                   </button>
                 </div>
@@ -1308,7 +1338,11 @@ export function ScholarshipContests({
                   {contest.userQualifiedNextLevel && (
                     <div className="min-h-[44px] px-3.5 py-2.5 rounded-xl bg-[#1faa59]/25 border border-[#5dffa0] text-xs font-bold text-[#b9ffd2] flex items-center justify-center gap-2 text-center">
                       <span>
-                        🏆 Top 10 Qualifier! Next Level (Level {(contest.userLevel ?? 1) + 1}) is unlocked for your account.
+                        🏆 Level {contest.userLevel ?? 1} Champion (#1)!{' '}
+                        {(contest.userLevel ?? 1) >= 3
+                          ? 'Level 4 Grand Finale (Top 10 Rank Prizes)'
+                          : `Level ${(contest.userLevel ?? 1) + 1}`}{' '}
+                        is unlocked for your account.
                       </span>
                     </div>
                   )}
@@ -1325,7 +1359,9 @@ export function ScholarshipContests({
                         : loadingId === contest._id
                         ? 'Opening Proctored Batch Lobby...'
                         : contest.userQualifiedNextLevel
-                        ? `Enter Level ${(contest.userLevel ?? 1) + 1} Next-Round Exam (Camera)`
+                        ? (contest.userLevel ?? 1) >= 3
+                          ? 'Enter Level 4 Grand Finale Exam (Camera)'
+                          : `Enter Level ${(contest.userLevel ?? 1) + 1} Next-Round Exam (Camera)`
                         : 'Enter Paid 5-Question Exam (Camera)'}
                     </span>
                   </button>
@@ -1337,7 +1373,7 @@ export function ScholarshipContests({
                   >
                     <Trophy className="w-3.5 h-3.5 text-[#ffd45a] shrink-0" />
                     <span>
-                      View 100-User Batch Leaderboard ({contest.activeBatchFilledCount ?? 0}/100)
+                      View Batch Leaderboard ({contest.activeBatchFilledCount ?? 0}/100)
                     </span>
                   </button>
                 </div>

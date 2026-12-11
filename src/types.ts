@@ -10,7 +10,11 @@ export interface UserProfile {
   xp: number;
   streakDays: number;
   referralCode?: string;
+  referralUnlocked?: boolean;
   walletBalanceInr?: number;
+  bonusBalanceInr?: number;
+  checkinDaysCount?: number;
+  lastCheckinDateIst?: string;
   currentRankTitle?: string;
 }
 
@@ -56,6 +60,8 @@ export interface Contest {
   enrolledCount: number;
   startsAt: string;
   endsAt: string;
+  liveExamAt?: string | null;
+  liveExamNotice?: string;
   status: ContestStatus;
   prizeBreakdown: PrizeTier[];
   isEnrolled?: boolean;
@@ -137,6 +143,7 @@ export interface QuizResult {
   batchFilledCount?: number;
   batchComplete?: boolean;
   qualifiedNextLevel?: boolean;
+  scholarshipAwardInr?: number;
   rank?: number;
   xpEarned: number;
   breakdown: BreakdownItem[];
@@ -197,7 +204,9 @@ export interface ContestBatchLeaderboardResponse {
     questionCount: number;
   };
   batchSize: number;
+  topShortlistCount?: number;
   qualifiersCount: number;
+  isFinalLevel?: boolean;
   level: number;
   availableLevels: number[];
   batchNumber: number;
@@ -222,7 +231,10 @@ export interface GlobalLeaderEntry {
 
 export interface GlobalBatchLeaderboardResponse {
   batchSize: number;
+  topShortlistCount?: number;
   qualifiersCount: number;
+  isFinalLevel?: boolean;
+  availableLevels?: number[];
   level: number;
   batchNumber: number;
   totalBatches: number;
@@ -274,6 +286,32 @@ export interface AnalyticsData {
     timeTakenSec: number;
     submittedAt: string;
   }>;
+  scholarshipStatuses?: UserScholarshipStatus[];
+}
+
+export interface UserScholarshipStatus {
+  contestId: string;
+  contestTitle: string;
+  entryFeeInr: number;
+  prizePoolInr: number;
+  level: number;
+  batchNumber: number;
+  batchSize: number;
+  filledCount: number;
+  batchComplete: boolean;
+  rank: number | null;
+  score: number | null;
+  maxScore: number | null;
+  isTop10: boolean;
+  isWinner: boolean;
+  isGrandFinalist: boolean;
+  scholarshipAwardInr: number;
+  canEnterExam: boolean;
+  nextLevelToEnter: number;
+  unusedPaidTickets: number;
+  paymentStatus: 'none' | 'pending_approval' | 'paid' | 'rejected';
+  liveExamAt: string | null;
+  liveExamNotice: string;
 }
 
 export interface PaymentRecord {
@@ -292,6 +330,7 @@ export interface PaymentRecord {
   approvedBy?: string;
   reviewNote?: string;
   amountInr: number;
+  bonusUsedPaise?: number;
   currency: string;
   method: string;
   gateway: string;
@@ -336,6 +375,11 @@ export interface ReferralSettingsConfig {
   enabled: boolean;
   maxLevels: number;
   levelPercents: number[];
+  sponsorEnabled: boolean;
+  sponsorPercent: number;
+  incomeShareEnabled: boolean;
+  incomeShareMaxLevels: number;
+  incomeSharePercents: number[];
   rankRewardsEnabled: boolean;
   rankTiers: RankRewardTier[];
 }
@@ -376,8 +420,11 @@ export interface WithdrawalRequest {
 }
 
 export interface ReferralDashboardData {
+  referralUnlocked: boolean;
   referralCode: string;
   walletBalanceInr: number;
+  bonusBalanceInr?: number;
+  checkinDaysCount?: number;
   totalReferralEarnedInr: number;
   totalRankRewardInr: number;
   currentRankTitle: string;
@@ -390,8 +437,15 @@ export interface ReferralDashboardData {
     enabled: boolean;
     maxLevels: number;
     levelPercents: number[];
+    sponsorEnabled: boolean;
+    sponsorPercent: number;
+    incomeShareEnabled: boolean;
+    incomeShareMaxLevels: number;
+    incomeSharePercents: number[];
     rankRewardsEnabled: boolean;
   };
+  thisMonthEarningInr?: number;
+  totalIncomeShareEarnedInr?: number;
   teamByLevel: Array<{
     level: number;
     percent: number;
@@ -412,6 +466,7 @@ export interface AdminReferralOverviewData {
   settings: ReferralSettingsConfig;
   metrics: {
     totalReferralPaidInr: number;
+    totalIncomeSharePaidInr: number;
     totalRankPaidInr: number;
     totalAdjustmentInr: number;
     referredUsersCount: number;
@@ -500,6 +555,29 @@ export interface AdminTransactionReportData {
   }>;
   dailyRows: AdminDailyReportBucket[];
   transactions: AdminTransactionReportRow[];
+}
+
+export interface CheckinSlot {
+  day: number;
+  rewardInr: number;
+  status: 'claimed' | 'claimable' | 'upcoming' | 'locked';
+}
+
+export interface DailyCheckinStatus {
+  maxDays: number;
+  rewardPerDayInr: number;
+  completedDays: number;
+  checkedInToday: boolean;
+  canClaimToday: boolean;
+  reachedMax: boolean;
+  nextClaimDay: number | null;
+  todayIst: string;
+  bonusBalanceInr: number;
+  withdrawableBalanceInr: number;
+  totalWalletInr: number;
+  windowStartDay: number;
+  windowEndDay: number;
+  slots: CheckinSlot[];
 }
 
 export type AppView =

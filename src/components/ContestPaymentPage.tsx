@@ -13,6 +13,7 @@ import {
   RefreshCw,
   ShieldCheck,
   Smartphone,
+  Wallet,
   Zap,
 } from 'lucide-react';
 import { api } from '../lib/api';
@@ -51,6 +52,11 @@ export function ContestPaymentPage({
   const [submitting, setSubmitting] = useState(false);
   const [freeTestEnabled, setFreeTestEnabled] = useState(false);
   const [freeTestLoading, setFreeTestLoading] = useState(false);
+  const [walletPaying, setWalletPaying] = useState(false);
+  const [bonusBalanceInr, setBonusBalanceInr] = useState<number>(user?.bonusBalanceInr ?? 0);
+  const [withdrawableBalanceInr, setWithdrawableBalanceInr] = useState<number>(user?.walletBalanceInr ?? 0);
+  const [useBonusCoins, setUseBonusCoins] = useState(true);
+  const [useWithdrawableToo, setUseWithdrawableToo] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
   const [localPayment, setLocalPayment] = useState<PaymentRecord | null>(null);
@@ -70,16 +76,25 @@ export function ContestPaymentPage({
       }
       setFreeTestEnabled(Boolean(cfg.freeTestEnabled));
       if (user) {
-        const statusRes = await api.payments.contestStatus(contest._id);
+        const [statusRes, checkinRes] = await Promise.all([
+          api.payments.contestStatus(contest._id),
+          api.referrals.checkinStatus().catch(() => null),
+        ]);
         setLocalPayment(statusRes.latestPayment);
         setServerStatus({
           isPaid: statusRes.isPaid,
           paymentStatus: statusRes.paymentStatus,
           attemptsCompletedCount: statusRes.attemptsCompletedCount,
         });
+        if (checkinRes) {
+          setBonusBalanceInr(checkinRes.bonusBalanceInr);
+          setWithdrawableBalanceInr(checkinRes.withdrawableBalanceInr);
+        }
       } else {
         setLocalPayment(null);
         setServerStatus(null);
+        setBonusBalanceInr(0);
+        setWithdrawableBalanceInr(0);
       }
     } catch {
       // ignore transient fetch errors
@@ -90,16 +105,27 @@ export function ContestPaymentPage({
     void loadConfigAndStatus();
   }, [loadConfigAndStatus, lastRealtimeTick]);
 
+  const wholeBonusRupees = Math.floor(Math.max(0, bonusBalanceInr));
+  const wholeWithdrawableRupees = Math.floor(Math.max(0, withdrawableBalanceInr));
+  const canPayFullWithBonusOnly = wholeBonusRupees >= contest.entryFeeInr;
+  const canPayFullWithCombined =
+    wholeBonusRupees + wholeWithdrawableRupees >= contest.entryFeeInr;
+  const appliedUtrDiscountInr =
+    user && useBonusCoins && wholeBonusRupees > 0 && !canPayFullWithBonusOnly
+      ? Math.min(wholeBonusRupees, Math.max(0, contest.entryFeeInr - 1))
+      : 0;
+  const payableUpiInr = Math.max(1, contest.entryFeeInr - appliedUtrDiscountInr);
+
   const upiUri = useMemo(() => {
     const params = new URLSearchParams({
       pa: upiSettings.upiId,
       pn: upiSettings.payeeName,
-      am: String(contest.entryFeeInr),
+      am: String(payableUpiInr),
       cu: 'INR',
-      tn: `IBS Rs${contest.entryFeeInr} Contest`,
+      tn: `IBS Rs${payableUpiInr} Contest`,
     });
     return `upi://pay?${params.toString()}`;
-  }, [upiSettings.upiId, upiSettings.payeeName, contest.entryFeeInr]);
+  }, [upiSettings.upiId, upiSettings.payeeName, payableUpiInr]);
 
   useEffect(() => {
     let active = true;
@@ -159,14 +185,47 @@ export function ContestPaymentPage({
         contestId: contest._id,
         utrNumber: cleaned,
         payerUpiId: payerUpiId.trim() || undefined,
+        useBonusCoins: appliedUtrDiscountInr > 0,
       });
       setLocalPayment(res.payment);
       setUtrNumber('');
+      await loadConfigAndStatus();
       onPaymentUpdated();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to submit UTR for approval');
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  async function handlePayWithWallet() {
+    if (!user) {
+      onOpenAuth();
+      return;
+    }
+
+    setWalletPaying(true);
+    setError('');
+    try {
+      const res = await api.payments.payWithWallet({
+        contestId: contest._id,
+        useWithdrawableToo: !canPayFullWithBonusOnly && useWithdrawableToo,
+      });
+      if (res.payment) {
+        setLocalPayment(res.payment);
+      }
+      await loadConfigAndStatus();
+      onPaymentUpdated();
+      onEnterApprovedExam({
+        ...contest,
+        isPaid: true,
+        isEnrolled: true,
+        paymentStatus: 'paid',
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to complete wallet entry payment');
+    } finally {
+      setWalletPaying(false);
     }
   }
 
@@ -268,14 +327,14 @@ export function ContestPaymentPage({
           <div className="space-y-3 text-center">
             <div className="flex items-center justify-center gap-2 text-xs font-mono font-bold text-[#ffd45a]">
               <QrCode className="w-4 h-4" />
-              <span>SCAN QR &amp; PAY ₹{contest.entryFeeInr}</span>
+              <span>SCAN QR &amp; PAY ₹{payableUpiInr}</span>
             </div>
 
             <div className="mx-auto w-56 h-56 sm:w-60 sm:h-60 rounded-2xl bg-white p-3 shadow-lg flex items-center justify-center border-2 border-[#f5c542]">
               {qrDataUrl ? (
                 <img
                   src={qrDataUrl}
-                  alt={`UPI QR Code to pay ₹${contest.entryFeeInr} to ${upiSettings.upiId}`}
+                  alt={`UPI QR Code to pay ₹${payableUpiInr} to ${upiSettings.upiId}`}
                   className="w-full h-full object-contain"
                 />
               ) : (
@@ -310,14 +369,18 @@ export function ContestPaymentPage({
 
             <div className="stage-subcard px-3.5 py-2.5 flex items-center justify-between gap-2">
               <div>
-                <p className="text-[10px] font-mono text-[#b9c3ff]">Exact Amount</p>
+                <p className="text-[10px] font-mono text-[#b9c3ff]">
+                  {appliedUtrDiscountInr > 0
+                    ? `Net Payable (₹${contest.entryFeeInr} - ₹${appliedUtrDiscountInr} Bonus)`
+                    : 'Exact Amount'}
+                </p>
                 <p className="text-sm font-mono font-black text-[#4ade80] tabular-nums">
-                  ₹{contest.entryFeeInr}
+                  ₹{payableUpiInr}
                 </p>
               </div>
               <button
                 type="button"
-                onClick={() => handleCopy('amount', String(contest.entryFeeInr))}
+                onClick={() => handleCopy('amount', String(payableUpiInr))}
                 className="stage-btn min-h-[38px] px-3 py-1.5 text-xs inline-flex items-center gap-1.5 shrink-0"
               >
                 {copiedField === 'amount' ? <Check className="w-3.5 h-3.5 text-[#4ade80]" /> : <Copy className="w-3.5 h-3.5 text-[#ffd45a]" />}
@@ -330,7 +393,7 @@ export function ContestPaymentPage({
               className="stage-btn w-full min-h-[44px] px-4 py-2.5 text-xs font-bold inline-flex items-center justify-center gap-2 text-[#7dd3fc]"
             >
               <Smartphone className="w-4 h-4 shrink-0" />
-              <span>Open Installed UPI App (Pay ₹{contest.entryFeeInr})</span>
+              <span>Open Installed UPI App (Pay ₹{payableUpiInr})</span>
               <ExternalLink className="w-3.5 h-3.5 shrink-0" />
             </a>
 
@@ -527,6 +590,88 @@ export function ContestPaymentPage({
             </div>
           ) : (
             <div className="space-y-4">
+              {contest.status !== 'upcoming' && (wholeBonusRupees > 0 || wholeWithdrawableRupees > 0) && (
+                <div className="rounded-2xl bg-[#f59e0b]/15 border-2 border-[#ffd45a]/80 p-4 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-extrabold text-[#ffd45a] inline-flex items-center gap-1.5">
+                      <Wallet className="w-4 h-4 shrink-0" />
+                      <span>Use Check-in Bonus &amp; Wallet Coins</span>
+                    </span>
+                    <span className="text-[11px] font-mono font-bold text-[#fde68a] tabular-nums">
+                      Bonus: ₹{wholeBonusRupees} · Wallet: ₹{wholeWithdrawableRupees}
+                    </span>
+                  </div>
+
+                  {canPayFullWithBonusOnly ? (
+                    <>
+                      <p className="text-xs text-[#fef3c7] leading-snug">
+                        You have <strong>₹{wholeBonusRupees} Check-in Bonus Coins</strong> (contest entry only). Unlock this ₹{contest.entryFeeInr} contest instantly using your bonus coins!
+                      </p>
+                      <button
+                        type="button"
+                        disabled={walletPaying}
+                        onClick={() => void handlePayWithWallet()}
+                        className="stage-btn-gold w-full min-h-[46px] px-4 py-2.5 text-sm font-black inline-flex items-center justify-center gap-2 disabled:opacity-60"
+                      >
+                        <Wallet className="w-4 h-4 shrink-0" />
+                        <span>
+                          {walletPaying
+                            ? 'Unlocking Entry with Coins...'
+                            : `Enter Using ₹${contest.entryFeeInr} Bonus Coins →`}
+                        </span>
+                      </button>
+                    </>
+                  ) : (
+                    <div className="space-y-2">
+                      {wholeBonusRupees > 0 && (
+                        <label className="flex items-start gap-2.5 text-xs text-[#fef3c7] cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={useBonusCoins}
+                            onChange={(e) => setUseBonusCoins(e.target.checked)}
+                            className="mt-0.5 accent-[#f59e0b]"
+                          />
+                          <span>
+                            Apply <strong>₹{Math.min(wholeBonusRupees, contest.entryFeeInr - 1)} Check-in Bonus Coins</strong> toward this entry (pay only <strong>₹{payableUpiInr}</strong> via UPI).
+                          </span>
+                        </label>
+                      )}
+
+                      {canPayFullWithCombined && wholeWithdrawableRupees > 0 && (
+                        <div className="pt-1 border-t border-white/10 space-y-2">
+                          <label className="flex items-start gap-2.5 text-xs text-[#dcfce7] cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={useWithdrawableToo}
+                              onChange={(e) => setUseWithdrawableToo(e.target.checked)}
+                              className="mt-0.5 accent-[#22c55e]"
+                            />
+                            <span>
+                              Also combine <strong>₹{Math.max(0, contest.entryFeeInr - wholeBonusRupees)}</strong> from my Withdrawable Wallet to enter instantly without UPI.
+                            </span>
+                          </label>
+                          {useWithdrawableToo && (
+                            <button
+                              type="button"
+                              disabled={walletPaying}
+                              onClick={() => void handlePayWithWallet()}
+                              className="stage-btn-gold w-full min-h-[44px] px-4 py-2 text-xs sm:text-sm font-black inline-flex items-center justify-center gap-2 disabled:opacity-60"
+                            >
+                              <Wallet className="w-4 h-4 shrink-0" />
+                              <span>
+                                {walletPaying
+                                  ? 'Processing Entry...'
+                                  : `Pay ₹${contest.entryFeeInr} via Bonus + Wallet & Enter →`}
+                              </span>
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
               {freeTestEnabled && contest.status !== 'upcoming' && (
                 <div className="rounded-2xl bg-[#16a34a]/20 border-2 border-[#4ade80] p-4 space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
@@ -538,7 +683,7 @@ export function ContestPaymentPage({
                     </span>
                   </div>
                   <p className="text-xs text-[#dcfce7] leading-snug">
-                    Abhi testing ke liye aap ₹{contest.entryFeeInr} wala ye contest bina payment ke <strong>Free Test</strong> kar sakte hain.
+                    For testing purposes, you can enter this ₹{contest.entryFeeInr} contest with a <strong>Free Test</strong> pass without making a payment.
                   </p>
                   <button
                     type="button"
@@ -573,7 +718,7 @@ export function ContestPaymentPage({
                     {completedAttempts > 0 ? 'Pay Again · Enter New UTR Number' : 'Enter UTR / Reference Number'}
                   </h2>
                   <p className="text-xs text-[#cbd5ff]">
-                    Step 1: Pay ₹{contest.entryFeeInr} using the QR code or copied UPI ID. Step 2: Enter the 12-digit UTR / Ref Number below for Admin verification.
+                    Step 1: Pay ₹{payableUpiInr} using the QR code or copied UPI ID{appliedUtrDiscountInr > 0 ? ` (after ₹${appliedUtrDiscountInr} Bonus Coin discount)` : ''}. Step 2: Enter the 12-digit UTR / Ref Number below for Admin verification.
                   </p>
                 </div>
 
@@ -643,7 +788,7 @@ export function ContestPaymentPage({
                     ? 'Contest Opens Soon'
                     : submitting
                     ? 'Submitting UTR for Verification...'
-                    : `Submit UTR & Request Approval (₹${contest.entryFeeInr})`}
+                    : `Submit UTR & Request Approval (₹${payableUpiInr})`}
                 </button>
 
                 <p className="text-[11px] text-[#b9c3ff] text-center">

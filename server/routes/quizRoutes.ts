@@ -13,8 +13,10 @@ import {
 import {
   buildOverallBatchLeaderboardPayload,
   compareAttemptRank,
-  LEADERBOARD_BATCH_SIZE,
+  computeAwardInr,
+  getBatchSizeForLevel,
   reconcileContestBatchesAndQualifiers,
+  TOP_SHORTLIST_COUNT,
 } from '../services/batchLeaderboardService.js';
 import { getOrPopulateAcademicQuestions } from '../services/academicQuestionService.js';
 import type { AcademicBoardId, AcademicClassLevel } from '../../src/lib/academicCatalog.js';
@@ -598,18 +600,21 @@ router.post('/exams/:attemptId/submit', requireAuth, async (req: AuthenticatedRe
     let batchFilledCount = 1;
     let batchComplete = false;
     let qualifiedNextLevel = false;
+    let scholarshipAwardInr = 0;
 
     if (contest) {
+      const levelBatchSize = getBatchSizeForLevel(attemptLevel);
       const allPaid = await reconcileContestBatchesAndQualifiers(contest._id, attemptLevel);
       const mine = allPaid.find((a) => a._id === attempt._id);
-      batchNumber = mine?.batchNumber ?? Math.max(1, Math.ceil(allPaid.length / LEADERBOARD_BATCH_SIZE));
+      batchNumber = mine?.batchNumber ?? Math.max(1, Math.ceil(allPaid.length / levelBatchSize));
       const sameBatch = allPaid.filter((a) => (a.batchNumber ?? 1) === batchNumber);
       batchFilledCount = sameBatch.length;
-      batchComplete = batchFilledCount === LEADERBOARD_BATCH_SIZE;
+      batchComplete = batchFilledCount === levelBatchSize;
       const sortedBatch = [...sameBatch].sort(compareAttemptRank);
       const idx = sortedBatch.findIndex((s) => s._id === attempt._id);
       rank = idx >= 0 ? idx + 1 : Math.max(1, sameBatch.length);
       qualifiedNextLevel = Boolean(mine?.qualifiedNextLevel);
+      scholarshipAwardInr = computeAwardInr(contest, rank, batchComplete, attemptLevel);
 
       realtimeHub.broadcast('leaderboard:updated', {
         contestId: contest._id,
@@ -644,6 +649,7 @@ router.post('/exams/:attemptId/submit', requireAuth, async (req: AuthenticatedRe
       batchFilledCount,
       batchComplete,
       qualifiedNextLevel,
+      scholarshipAwardInr,
       rank,
       xpEarned,
       breakdown: localizedBreakdown,
@@ -849,6 +855,98 @@ router.get('/analytics/me', requireAuth, async (req: AuthenticatedRequest, res) 
     const allUsers = await db.users.listAll();
     const globalRank = Math.max(1, allUsers.findIndex((u) => u._id === userId) + 1);
 
+    // Per-contest tournament selection, Top-10 / Winner status, Exam Hall unlock, & Live Exam Schedule
+    const allContests = (await db.contests.findAll()).sort((a, b) => a.entryFeeInr - b.entryFeeInr);
+    const defaultNotice =
+      'Next Level Live Exam runs daily at 8:00 PM IST. Join Exam Hall 10 minutes before start time.';
+
+    const scholarshipStatusesRaw = await Promise.all(
+      allContests.map(async (contest) => {
+        const entryState = await db.payments.getUserContestEntryState(userId, contest._id);
+        if (
+          entryState.paidCount === 0 &&
+          entryState.attemptsCompletedCount === 0 &&
+          entryState.paymentStatus === 'none'
+        ) {
+          return null;
+        }
+
+        const latest = entryState.latestSubmittedAttempt;
+        if (!latest) {
+          return {
+            contestId: contest._id,
+            contestTitle: contest.title,
+            entryFeeInr: contest.entryFeeInr,
+            prizePoolInr: contest.prizePoolInr,
+            level: 1,
+            batchNumber: 1,
+            batchSize: getBatchSizeForLevel(1),
+            filledCount: 0,
+            batchComplete: false,
+            rank: null,
+            score: null,
+            maxScore: null,
+            isTop10: false,
+            isWinner: false,
+            isGrandFinalist: false,
+            scholarshipAwardInr: 0,
+            canEnterExam: entryState.canEnterExam,
+            nextLevelToEnter: entryState.hasNextLevelUnlock ? entryState.nextLevelToUnlock : 1,
+            unusedPaidTickets: entryState.unusedPaidTickets,
+            paymentStatus: entryState.paymentStatus,
+            liveExamAt: contest.liveExamAt || contest.startsAt || null,
+            liveExamNotice: contest.liveExamNotice || defaultNotice,
+          };
+        }
+
+        const level = latest.level ?? 1;
+        const allPaid = await reconcileContestBatchesAndQualifiers(contest._id, level);
+        const freshEntryState = await db.payments.getUserContestEntryState(userId, contest._id);
+        const mine = allPaid.find((a) => a._id === latest._id);
+        const batchNumber = mine?.batchNumber ?? latest.batchNumber ?? 1;
+        const sameBatch = allPaid.filter((a) => (a.batchNumber ?? 1) === batchNumber);
+        const batchSize = getBatchSizeForLevel(level);
+        const filledCount = sameBatch.length;
+        const batchComplete = filledCount === batchSize;
+        const sortedBatch = [...sameBatch].sort(compareAttemptRank);
+        const rankIdx = sortedBatch.findIndex((s) => s._id === latest._id);
+        const rank = rankIdx >= 0 ? rankIdx + 1 : Math.max(1, sameBatch.length);
+        const isTop10 = rank <= TOP_SHORTLIST_COUNT;
+        const isWinner = Boolean(mine?.qualifiedNextLevel);
+        const isGrandFinalist = level >= 4;
+        const scholarshipAwardInr = computeAwardInr(contest, rank, batchComplete, level);
+
+        return {
+          contestId: contest._id,
+          contestTitle: contest.title,
+          entryFeeInr: contest.entryFeeInr,
+          prizePoolInr: contest.prizePoolInr,
+          level,
+          batchNumber,
+          batchSize,
+          filledCount,
+          batchComplete,
+          rank,
+          score: latest.score,
+          maxScore: latest.maxScore,
+          isTop10,
+          isWinner,
+          isGrandFinalist,
+          scholarshipAwardInr,
+          canEnterExam: freshEntryState.canEnterExam,
+          nextLevelToEnter: freshEntryState.hasNextLevelUnlock ? freshEntryState.nextLevelToUnlock : 1,
+          unusedPaidTickets: freshEntryState.unusedPaidTickets,
+          paymentStatus: freshEntryState.paymentStatus,
+          liveExamAt: contest.liveExamAt || contest.startsAt || null,
+          liveExamNotice: contest.liveExamNotice || defaultNotice,
+        };
+      })
+    );
+
+    const scholarshipStatuses = scholarshipStatusesRaw.filter(
+      (item): item is NonNullable<typeof item> => Boolean(item)
+    );
+
     res.json({
       summary: {
         xp: user?.xp ?? 0,
@@ -875,6 +973,7 @@ router.get('/analytics/me', requireAuth, async (req: AuthenticatedRequest, res) 
         timeTakenSec: a.timeTakenSec,
         submittedAt: a.submittedAt || a.startedAt,
       })),
+      scholarshipStatuses,
     });
   } catch {
     res.status(500).json({ error: 'Failed to compute learner analytics' });
@@ -894,7 +993,7 @@ router.get('/leaderboard/global', async (req, res) => {
 
     const batchPayload = await buildOverallBatchLeaderboardPayload({
       contests,
-      level: Number.isFinite(requestedLevel) && requestedLevel >= 1 ? requestedLevel : 1,
+      level: Number.isFinite(requestedLevel) ? Math.min(4, Math.max(1, requestedLevel)) : 1,
       requestedBatch: Number.isFinite(requestedBatch) ? requestedBatch : undefined,
     });
 

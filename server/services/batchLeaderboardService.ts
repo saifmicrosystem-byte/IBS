@@ -1,8 +1,19 @@
 import { db } from '../repositories/dataStore.js';
 import type { IAttempt, IContest } from '../models/schemas.js';
 
+export const MAX_TOURNAMENT_LEVEL = 4;
 export const LEADERBOARD_BATCH_SIZE = 100;
-export const NEXT_LEVEL_QUALIFIERS_COUNT = 10;
+export const NEXT_LEVEL_BATCH_SIZE = 10;
+export const TOP_SHORTLIST_COUNT = 10;
+export const NEXT_LEVEL_QUALIFIERS_COUNT = 1;
+
+export function getBatchSizeForLevel(level = 1): number {
+  return level >= 2 ? NEXT_LEVEL_BATCH_SIZE : LEADERBOARD_BATCH_SIZE;
+}
+
+export function getQualifiersCountForLevel(level = 1): number {
+  return level >= MAX_TOURNAMENT_LEVEL ? 0 : NEXT_LEVEL_QUALIFIERS_COUNT;
+}
 
 export function getAttemptTimeMs(attempt: IAttempt): number {
   if (typeof attempt.timeTakenMs === 'number' && attempt.timeTakenMs > 0) {
@@ -26,12 +37,17 @@ export function compareAttemptRank(a: IAttempt, b: IAttempt): number {
   return Number(a._id) - Number(b._id);
 }
 
-export function computeAwardInr(contest: IContest, rank: number, qualified: boolean): number {
-  if (!qualified) return 0;
+export function computeAwardInr(
+  contest: IContest,
+  rank: number,
+  batchComplete: boolean,
+  level = 1
+): number {
+  if (!batchComplete || level < MAX_TOURNAMENT_LEVEL) return 0;
   if (rank === 1 && contest.prizeBreakdown[0]) return contest.prizeBreakdown[0].amountInr;
   if (rank === 2 && contest.prizeBreakdown[1]) return contest.prizeBreakdown[1].amountInr;
   if (rank === 3 && contest.prizeBreakdown[2]) return contest.prizeBreakdown[2].amountInr;
-  if (rank <= NEXT_LEVEL_QUALIFIERS_COUNT && contest.prizeBreakdown[3]) {
+  if (rank <= TOP_SHORTLIST_COUNT && contest.prizeBreakdown[3]) {
     return Math.round(contest.prizeBreakdown[3].amountInr / 7);
   }
   return 0;
@@ -44,24 +60,26 @@ export async function reconcileContestBatchesAndQualifiers(
   const paidAttempts = await db.attempts.findPaidSubmittedByContest(contestId, level);
   if (paidAttempts.length === 0) return [];
 
-  const totalBatches = Math.ceil(paidAttempts.length / LEADERBOARD_BATCH_SIZE);
+  const batchSize = getBatchSizeForLevel(level);
+  const qualifiersCount = getQualifiersCountForLevel(level);
+  const totalBatches = Math.ceil(paidAttempts.length / batchSize);
 
   for (let batchIdx = 0; batchIdx < totalBatches; batchIdx++) {
     const batchNumber = batchIdx + 1;
-    const start = batchIdx * LEADERBOARD_BATCH_SIZE;
-    const slice = paidAttempts.slice(start, start + LEADERBOARD_BATCH_SIZE);
-    const isBatchComplete = slice.length === LEADERBOARD_BATCH_SIZE;
+    const start = batchIdx * batchSize;
+    const slice = paidAttempts.slice(start, start + batchSize);
+    const isBatchComplete = slice.length === batchSize;
 
     const qualifierIds = new Set<string>();
-    if (isBatchComplete) {
+    if (isBatchComplete && qualifiersCount > 0) {
       const sorted = [...slice].sort(compareAttemptRank);
-      for (const winner of sorted.slice(0, NEXT_LEVEL_QUALIFIERS_COUNT)) {
+      for (const winner of sorted.slice(0, qualifiersCount)) {
         qualifierIds.add(winner._id);
       }
     }
 
     for (const attempt of slice) {
-      const shouldQualify = isBatchComplete && qualifierIds.has(attempt._id);
+      const shouldQualify = isBatchComplete && qualifiersCount > 0 && qualifierIds.has(attempt._id);
       if (
         (attempt.batchNumber ?? 1) !== batchNumber ||
         Boolean(attempt.qualifiedNextLevel) !== shouldQualify
@@ -115,10 +133,13 @@ export async function buildContestBatchLeaderboardPayload(params: {
   level?: number;
   requestedBatch?: number;
 }) {
-  const level = Math.max(1, params.level || 1);
+  const level = Math.max(1, Math.min(MAX_TOURNAMENT_LEVEL, params.level || 1));
+  const batchSize = getBatchSizeForLevel(level);
+  const qualifiersCount = getQualifiersCountForLevel(level);
+  const isFinalLevel = level >= MAX_TOURNAMENT_LEVEL;
   const allPaid = await reconcileContestBatchesAndQualifiers(params.contest._id, level);
 
-  const totalBatches = Math.max(1, Math.ceil(allPaid.length / LEADERBOARD_BATCH_SIZE));
+  const totalBatches = Math.max(1, Math.ceil(allPaid.length / batchSize));
   const activeBatchNumber =
     params.requestedBatch && params.requestedBatch >= 1
       ? Math.min(totalBatches, params.requestedBatch)
@@ -126,18 +147,18 @@ export async function buildContestBatchLeaderboardPayload(params: {
 
   const batchSummaries: BatchSummaryInfo[] = [];
   for (let b = 1; b <= totalBatches; b++) {
-    const start = (b - 1) * LEADERBOARD_BATCH_SIZE;
-    const count = allPaid.slice(start, start + LEADERBOARD_BATCH_SIZE).length;
+    const start = (b - 1) * batchSize;
+    const count = allPaid.slice(start, start + batchSize).length;
     batchSummaries.push({
       batchNumber: b,
       filledCount: count,
-      isComplete: count === LEADERBOARD_BATCH_SIZE,
+      isComplete: count === batchSize,
     });
   }
 
-  const startIdx = (activeBatchNumber - 1) * LEADERBOARD_BATCH_SIZE;
-  const batchSlice = allPaid.slice(startIdx, startIdx + LEADERBOARD_BATCH_SIZE);
-  const batchComplete = batchSlice.length === LEADERBOARD_BATCH_SIZE;
+  const startIdx = (activeBatchNumber - 1) * batchSize;
+  const batchSlice = allPaid.slice(startIdx, startIdx + batchSize);
+  const batchComplete = batchSlice.length === batchSize;
 
   const rankedOrder = [...batchSlice].sort(compareAttemptRank);
   const rankByAttemptId = new Map<string, number>();
@@ -147,7 +168,7 @@ export async function buildContestBatchLeaderboardPayload(params: {
 
   const entries: BatchLeaderboardRow[] = batchSlice.map((attempt, idx) => {
     const batchRank = rankByAttemptId.get(attempt._id) ?? idx + 1;
-    const qualified = batchComplete && batchRank <= NEXT_LEVEL_QUALIFIERS_COUNT;
+    const qualified = batchComplete && qualifiersCount > 0 && batchRank <= qualifiersCount;
     const timeTakenMs = getAttemptTimeMs(attempt);
 
     return {
@@ -170,15 +191,13 @@ export async function buildContestBatchLeaderboardPayload(params: {
       batchNumber: activeBatchNumber,
       level,
       qualifiedNextLevel: qualified,
-      isProvisionalTopTen: batchRank <= NEXT_LEVEL_QUALIFIERS_COUNT,
-      scholarshipAwardInr: computeAwardInr(params.contest, batchRank, qualified),
+      isProvisionalTopTen: batchRank <= TOP_SHORTLIST_COUNT,
+      scholarshipAwardInr: computeAwardInr(params.contest, batchRank, batchComplete, level),
       submittedAt: attempt.submittedAt,
     };
   });
 
-  // Also check which levels exist for this contest so UI can show Level tabs if Level 2+ started
-  const allLevel2 = await db.attempts.findPaidSubmittedByContest(params.contest._id, 2);
-  const availableLevels = allLevel2.length > 0 ? [1, 2] : [1];
+  const availableLevels = [1, 2, 3, 4];
 
   return {
     contest: {
@@ -188,8 +207,10 @@ export async function buildContestBatchLeaderboardPayload(params: {
       prizePoolInr: params.contest.prizePoolInr,
       questionCount: params.contest.questionCount,
     },
-    batchSize: LEADERBOARD_BATCH_SIZE,
-    qualifiersCount: NEXT_LEVEL_QUALIFIERS_COUNT,
+    batchSize,
+    topShortlistCount: TOP_SHORTLIST_COUNT,
+    qualifiersCount,
+    isFinalLevel,
     level,
     availableLevels,
     batchNumber: activeBatchNumber,
@@ -207,11 +228,14 @@ export async function buildOverallBatchLeaderboardPayload(params: {
   level?: number;
   requestedBatch?: number;
 }) {
-  const level = Math.max(1, params.level || 1);
+  const level = Math.max(1, Math.min(MAX_TOURNAMENT_LEVEL, params.level || 1));
+  const batchSize = getBatchSizeForLevel(level);
+  const qualifiersCount = getQualifiersCountForLevel(level);
+  const isFinalLevel = level >= MAX_TOURNAMENT_LEVEL;
   const allPaid = await db.attempts.findAllPaidSubmitted(level);
   const contestById = new Map(params.contests.map((c) => [c._id, c]));
 
-  const totalBatches = Math.max(1, Math.ceil(allPaid.length / LEADERBOARD_BATCH_SIZE));
+  const totalBatches = Math.max(1, Math.ceil(allPaid.length / batchSize));
   const activeBatchNumber =
     params.requestedBatch && params.requestedBatch >= 1
       ? Math.min(totalBatches, params.requestedBatch)
@@ -219,18 +243,18 @@ export async function buildOverallBatchLeaderboardPayload(params: {
 
   const batchSummaries: BatchSummaryInfo[] = [];
   for (let b = 1; b <= totalBatches; b++) {
-    const start = (b - 1) * LEADERBOARD_BATCH_SIZE;
-    const count = allPaid.slice(start, start + LEADERBOARD_BATCH_SIZE).length;
+    const start = (b - 1) * batchSize;
+    const count = allPaid.slice(start, start + batchSize).length;
     batchSummaries.push({
       batchNumber: b,
       filledCount: count,
-      isComplete: count === LEADERBOARD_BATCH_SIZE,
+      isComplete: count === batchSize,
     });
   }
 
-  const startIdx = (activeBatchNumber - 1) * LEADERBOARD_BATCH_SIZE;
-  const batchSlice = allPaid.slice(startIdx, startIdx + LEADERBOARD_BATCH_SIZE);
-  const batchComplete = batchSlice.length === LEADERBOARD_BATCH_SIZE;
+  const startIdx = (activeBatchNumber - 1) * batchSize;
+  const batchSlice = allPaid.slice(startIdx, startIdx + batchSize);
+  const batchComplete = batchSlice.length === batchSize;
 
   const rankedOrder = [...batchSlice].sort(compareAttemptRank);
   const rankByAttemptId = new Map<string, number>();
@@ -240,7 +264,7 @@ export async function buildOverallBatchLeaderboardPayload(params: {
 
   const entries: BatchLeaderboardRow[] = batchSlice.map((attempt, idx) => {
     const batchRank = rankByAttemptId.get(attempt._id) ?? idx + 1;
-    const qualified = batchComplete && batchRank <= NEXT_LEVEL_QUALIFIERS_COUNT;
+    const qualified = batchComplete && qualifiersCount > 0 && batchRank <= qualifiersCount;
     const contest = attempt.contestId ? contestById.get(attempt.contestId) : undefined;
     const timeTakenMs = getAttemptTimeMs(attempt);
 
@@ -264,15 +288,18 @@ export async function buildOverallBatchLeaderboardPayload(params: {
       batchNumber: activeBatchNumber,
       level,
       qualifiedNextLevel: qualified,
-      isProvisionalTopTen: batchRank <= NEXT_LEVEL_QUALIFIERS_COUNT,
-      scholarshipAwardInr: contest ? computeAwardInr(contest, batchRank, qualified) : 0,
+      isProvisionalTopTen: batchRank <= TOP_SHORTLIST_COUNT,
+      scholarshipAwardInr: contest ? computeAwardInr(contest, batchRank, batchComplete, level) : 0,
       submittedAt: attempt.submittedAt,
     };
   });
 
   return {
-    batchSize: LEADERBOARD_BATCH_SIZE,
-    qualifiersCount: NEXT_LEVEL_QUALIFIERS_COUNT,
+    batchSize,
+    topShortlistCount: TOP_SHORTLIST_COUNT,
+    qualifiersCount,
+    isFinalLevel,
+    availableLevels: [1, 2, 3, 4],
     level,
     batchNumber: activeBatchNumber,
     totalBatches,

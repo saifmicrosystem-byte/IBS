@@ -6,6 +6,7 @@ import type {
   BatchLobbySnapshot,
   Contest,
   ContestBatchLeaderboardResponse,
+  DailyCheckinStatus,
   GlobalBatchLeaderboardResponse,
   PaymentRecord,
   PaymentSettings,
@@ -295,8 +296,26 @@ export const api = {
         body: JSON.stringify({ contestId }),
       });
     },
-    submitUtr(payload: { contestId: string; utrNumber: string; payerUpiId?: string }) {
+    submitUtr(payload: {
+      contestId: string;
+      utrNumber: string;
+      payerUpiId?: string;
+      useBonusCoins?: boolean;
+    }) {
       return request<{ alreadyPaid: boolean; payment: PaymentRecord }>('/api/payments/submit-utr', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+    },
+    payWithWallet(payload: { contestId: string; useWithdrawableToo?: boolean }) {
+      return request<{
+        alreadyPaid: boolean;
+        payment: PaymentRecord | null;
+        bonusUsedInr?: number;
+        withdrawableUsedInr?: number;
+        bonusBalanceInr?: number;
+        walletBalanceInr?: number;
+      }>('/api/payments/pay-with-wallet', {
         method: 'POST',
         body: JSON.stringify(payload),
       });
@@ -506,6 +525,17 @@ export const api = {
         body: JSON.stringify(payload),
       });
     },
+    settleMonthlyIncomeShare(month?: string) {
+      return adminRequest<{
+        month: string;
+        processedSourceEntries: number;
+        creditsIssued: number;
+        totalDistributedInr: number;
+      }>('/api/admin/referrals/settle-income-share', {
+        method: 'POST',
+        body: JSON.stringify(month ? { month } : {}),
+      });
+    },
     listWithdrawals() {
       return adminRequest<{ withdrawals: WithdrawalRequest[] }>('/api/admin/withdrawals');
     },
@@ -555,6 +585,11 @@ export const api = {
         enabled: boolean;
         maxLevels: number;
         levelPercents: number[];
+        sponsorEnabled: boolean;
+        sponsorPercent: number;
+        incomeShareEnabled: boolean;
+        incomeShareMaxLevels: number;
+        incomeSharePercents: number[];
         rankRewardsEnabled: boolean;
         rankTiers: RankRewardTier[];
       }>('/api/referrals/program');
@@ -590,6 +625,19 @@ export const api = {
           body: JSON.stringify(payload),
         }
       );
+    },
+    checkinStatus() {
+      return request<DailyCheckinStatus>('/api/referrals/checkin');
+    },
+    claimCheckin() {
+      return request<{
+        claimed: boolean;
+        claimedDay: number;
+        rewardInr: number;
+        status: DailyCheckinStatus;
+      }>('/api/referrals/checkin/claim', {
+        method: 'POST',
+      });
     },
   },
 };

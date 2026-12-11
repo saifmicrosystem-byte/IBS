@@ -1,7 +1,8 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { AuthenticatedRequest, requireAuth, sanitizeInput } from '../middleware/auth.js';
+import { AuthenticatedRequest, optionalAuth, requireAuth, sanitizeInput } from '../middleware/auth.js';
 import { realtimeHub } from '../services/realtimeService.js';
+import { claimDailyCheckin, getDailyCheckinStatus } from '../services/checkinService.js';
 import {
   bindReferralByCode,
   createWithdrawalRequest,
@@ -21,6 +22,11 @@ router.get('/program', async (_req, res) => {
       enabled: settings.enabled,
       maxLevels: settings.maxLevels,
       levelPercents: settings.levelPercents,
+      sponsorEnabled: settings.sponsorEnabled,
+      sponsorPercent: settings.sponsorPercent,
+      incomeShareEnabled: settings.incomeShareEnabled,
+      incomeShareMaxLevels: settings.incomeShareMaxLevels,
+      incomeSharePercents: settings.incomeSharePercents,
       rankRewardsEnabled: settings.rankRewardsEnabled,
       rankTiers: settings.rankTiers.filter((t) => t.enabled),
     });
@@ -146,6 +152,31 @@ router.post('/withdraw', requireAuth, async (req: AuthenticatedRequest, res) => 
   } catch (err) {
     res.status(400).json({
       error: err instanceof Error ? err.message : 'Unable to submit withdrawal request',
+    });
+  }
+});
+
+// Daily Check-In (1–7 Days initially, advances up to 50 Days max · ₹1 Bonus Coin/day, Non-Withdrawable)
+router.get('/checkin', optionalAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const status = await getDailyCheckinStatus(req.user?.userId || null);
+    res.json(status);
+  } catch {
+    res.status(500).json({ error: 'Failed to load daily check-in status' });
+  }
+});
+
+router.post('/checkin/claim', requireAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const result = await claimDailyCheckin(req.user!.userId);
+    realtimeHub.broadcast('analytics:updated', {
+      userId: req.user!.userId,
+      checkinClaimedDay: result.claimedDay,
+    });
+    res.status(201).json(result);
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'Unable to claim daily check-in reward',
     });
   }
 });

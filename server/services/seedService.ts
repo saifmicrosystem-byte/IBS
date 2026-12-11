@@ -692,7 +692,7 @@ export async function seedInitialData(): Promise<void> {
         offset: 0,
         patch: {
           title: 'IBS Silver Scholarship — ₹30 Package',
-          subtitle: '5 Questions · 100 Paid Users Batch · Top 10 Fastest & Accurate Advance to Next Level.',
+          subtitle: '5 Questions · L1 (100→10→1) · L2 (10→1) · L3 (10→1) · L4 Finale (Top 10 Rank Prizes).',
           subject: 'All Subjects',
           entryFeeInr: 30,
           prizePoolInr: 300000,
@@ -705,10 +705,10 @@ export async function seedInitialData(): Promise<void> {
           status: 'live',
           questionIds: buildFiftyMatrixIds(allIds, 0),
           prizeBreakdown: [
-            { rankRange: 'Rank 1', label: 'Silver Gold Award', amountInr: 120000 },
+            { rankRange: 'Rank 1', label: 'Silver Champion · Level 2', amountInr: 120000 },
             { rankRange: 'Rank 2', label: 'Merit Runner-Up', amountInr: 70000 },
             { rankRange: 'Rank 3', label: 'Bronze Merit Award', amountInr: 50000 },
-            { rankRange: 'Rank 4–10', label: 'Top-10 Next Level Grant', amountInr: 60000 },
+            { rankRange: 'Rank 4–10', label: 'Top-10 Finalist Grant', amountInr: 60000 },
           ],
         },
       },
@@ -718,7 +718,7 @@ export async function seedInitialData(): Promise<void> {
         offset: 13,
         patch: {
           title: 'IBS Gold Scholarship — ₹50 Package',
-          subtitle: '5 Questions · 100 Paid Users Batch · Top 10 Fastest & Accurate Advance to Next Level.',
+          subtitle: '5 Questions · L1 (100→10→1) · L2 (10→1) · L3 (10→1) · L4 Finale (Top 10 Rank Prizes).',
           subject: 'All Subjects',
           entryFeeInr: 50,
           prizePoolInr: 500000,
@@ -731,10 +731,10 @@ export async function seedInitialData(): Promise<void> {
           status: 'live',
           questionIds: buildFiftyMatrixIds(allIds, 13),
           prizeBreakdown: [
-            { rankRange: 'Rank 1', label: 'Gold Scholar Fellowship', amountInr: 200000 },
+            { rankRange: 'Rank 1', label: 'Gold Champion · Level 2', amountInr: 200000 },
             { rankRange: 'Rank 2', label: 'Silver Merit Grant', amountInr: 120000 },
             { rankRange: 'Rank 3', label: 'Bronze Merit Grant', amountInr: 80000 },
-            { rankRange: 'Rank 4–10', label: 'Top-10 Next Level Stipend', amountInr: 100000 },
+            { rankRange: 'Rank 4–10', label: 'Top-10 Finalist Stipend', amountInr: 100000 },
           ],
         },
       },
@@ -744,7 +744,7 @@ export async function seedInitialData(): Promise<void> {
         offset: 27,
         patch: {
           title: 'IBS Diamond Scholarship — ₹100 Package',
-          subtitle: '5 Questions · 100 Paid Users Batch · Top 10 Fastest & Accurate Advance to Next Level.',
+          subtitle: '5 Questions · L1 (100→10→1) · L2 (10→1) · L3 (10→1) · L4 Finale (Top 10 Rank Prizes).',
           subject: 'All Subjects',
           entryFeeInr: 100,
           prizePoolInr: 1000000,
@@ -757,10 +757,10 @@ export async function seedInitialData(): Promise<void> {
           status: 'live',
           questionIds: buildFiftyMatrixIds(allIds, 27),
           prizeBreakdown: [
-            { rankRange: 'Rank 1', label: 'Diamond Grand Scholarship', amountInr: 400000 },
+            { rankRange: 'Rank 1', label: 'Diamond Champion · Level 2', amountInr: 400000 },
             { rankRange: 'Rank 2', label: 'Diamond Runner-Up Grant', amountInr: 250000 },
             { rankRange: 'Rank 3', label: 'Diamond Bronze Grant', amountInr: 150000 },
-            { rankRange: 'Rank 4–10', label: 'Top-10 Next Level Fellowship', amountInr: 200000 },
+            { rankRange: 'Rank 4–10', label: 'Top-10 Finalist Fellowship', amountInr: 200000 },
           ],
         },
       },
@@ -786,7 +786,7 @@ export async function seedInitialData(): Promise<void> {
 
   await db.contests.create({
     title: 'IBS Gold Scholarship — ₹50 Package',
-    subtitle: '5 Questions · 100 Paid Users Batch · Top 10 Fastest & Accurate Advance to Next Level.',
+    subtitle: '5 Questions · L1 (100→10→1) · L2 (10→1) · L3 (10→1) · L4 Finale (Top 10 Rank Prizes).',
     subject: 'All Subjects',
     entryFeeInr: 50,
     prizePoolInr: 500000,
@@ -803,16 +803,16 @@ export async function seedInitialData(): Promise<void> {
     endsAt: new Date(now + 14 * oneDay).toISOString(),
     status: 'live',
     prizeBreakdown: [
-      { rankRange: 'Rank 1', label: 'Gold Scholar Fellowship', amountInr: 200000 },
+      { rankRange: 'Rank 1', label: 'Gold Champion · Level 2', amountInr: 200000 },
       { rankRange: 'Rank 2', label: 'Silver Merit Grant', amountInr: 120000 },
       { rankRange: 'Rank 3', label: 'Bronze Merit Grant', amountInr: 80000 },
-      { rankRange: 'Rank 4–10', label: 'Top-10 Next Level Stipend', amountInr: 100000 },
+      { rankRange: 'Rank 4–10', label: 'Top-10 Finalist Stipend', amountInr: 100000 },
     ],
   });
 
   await db.contests.create({
     title: 'IBS Silver Scholarship — ₹30 Package',
-    subtitle: '5 Questions · 100 Paid Users Batch · Top 10 Fastest & Accurate Advance to Next Level.',
+    subtitle: '5 Questions · L1 (100→10→1) · L2 (10→1) · L3 (10→1) · L4 Finale (Top 10 Rank Prizes).',
     subject: 'All Subjects',
     entryFeeInr: 30,
     prizePoolInr: 300000,
@@ -829,16 +829,16 @@ export async function seedInitialData(): Promise<void> {
     endsAt: new Date(now + 10 * oneDay).toISOString(),
     status: 'live',
     prizeBreakdown: [
-      { rankRange: 'Rank 1', label: 'Silver Gold Award', amountInr: 120000 },
+      { rankRange: 'Rank 1', label: 'Silver Champion · Level 2', amountInr: 120000 },
       { rankRange: 'Rank 2', label: 'Merit Runner-Up', amountInr: 70000 },
       { rankRange: 'Rank 3', label: 'Bronze Merit Award', amountInr: 50000 },
-      { rankRange: 'Rank 4–10', label: 'Top-10 Next Level Grant', amountInr: 60000 },
+      { rankRange: 'Rank 4–10', label: 'Top-10 Finalist Grant', amountInr: 60000 },
     ],
   });
 
   await db.contests.create({
     title: 'IBS Diamond Scholarship — ₹100 Package',
-    subtitle: '5 Questions · 100 Paid Users Batch · Top 10 Fastest & Accurate Advance to Next Level.',
+    subtitle: '5 Questions · L1 (100→10→1) · L2 (10→1) · L3 (10→1) · L4 Finale (Top 10 Rank Prizes).',
     subject: 'All Subjects',
     entryFeeInr: 100,
     prizePoolInr: 1000000,
@@ -855,10 +855,10 @@ export async function seedInitialData(): Promise<void> {
     endsAt: new Date(now + 20 * oneDay).toISOString(),
     status: 'live',
     prizeBreakdown: [
-      { rankRange: 'Rank 1', label: 'Diamond Grand Scholarship', amountInr: 400000 },
+      { rankRange: 'Rank 1', label: 'Diamond Champion · Level 2', amountInr: 400000 },
       { rankRange: 'Rank 2', label: 'Diamond Runner-Up Grant', amountInr: 250000 },
       { rankRange: 'Rank 3', label: 'Diamond Bronze Grant', amountInr: 150000 },
-      { rankRange: 'Rank 4–10', label: 'Top-10 Next Level Fellowship', amountInr: 200000 },
+      { rankRange: 'Rank 4–10', label: 'Top-10 Finalist Fellowship', amountInr: 200000 },
     ],
   });
 }

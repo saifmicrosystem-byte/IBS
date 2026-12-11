@@ -84,6 +84,10 @@ export function AdminDashboard({
 
   const [questions, setQuestions] = useState<QuizQuestion[]>([]);
   const [contests, setContests] = useState<Contest[]>([]);
+  const [scheduleDraftById, setScheduleDraftById] = useState<
+    Record<string, { liveExamAt: string; liveExamNotice: string }>
+  >({});
+  const [savingScheduleId, setSavingScheduleId] = useState<string | null>(null);
   const [payments, setPayments] = useState<PaymentRecord[]>([]);
   const [paySettings, setPaySettings] = useState<PaymentSettings>({
     upiId: '',
@@ -150,6 +154,16 @@ export function AdminDashboard({
   const [referralOverview, setReferralOverview] = useState<AdminReferralOverviewData | null>(null);
   const [refDraft, setRefDraft] = useState<ReferralSettingsConfig | null>(null);
   const [refSaving, setRefSaving] = useState(false);
+  const [incomeShareMonth, setIncomeShareMonth] = useState(() =>
+    new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Kolkata',
+      year: 'numeric',
+      month: '2-digit',
+    })
+      .format(new Date())
+      .slice(0, 7)
+  );
+  const [settlingIncomeShare, setSettlingIncomeShare] = useState(false);
   const [manualUserId, setManualUserId] = useState('');
   const [manualAmount, setManualAmount] = useState(50);
   const [manualType, setManualType] = useState<'rank_reward' | 'admin_adjustment'>('rank_reward');
@@ -190,6 +204,27 @@ export function AdminDashboard({
       setOverview(ovRes);
       setQuestions(qRes.questions);
       setContests(cRes.contests);
+      setScheduleDraftById(() => {
+        const next: Record<string, { liveExamAt: string; liveExamNotice: string }> = {};
+        for (const c of cRes.contests) {
+          let localVal = '';
+          const rawDate = c.liveExamAt || c.startsAt;
+          if (rawDate) {
+            const d = new Date(rawDate);
+            if (!Number.isNaN(d.getTime())) {
+              const ist = new Date(d.getTime() + 5.5 * 3600 * 1000);
+              localVal = ist.toISOString().slice(0, 16);
+            }
+          }
+          next[c._id] = {
+            liveExamAt: localVal,
+            liveExamNotice:
+              c.liveExamNotice ||
+              'Next Level Live Exam runs daily at 8:00 PM IST. Join Exam Hall 10 minutes before start time.',
+          };
+        }
+        return next;
+      });
       setPayments(pRes.payments);
       if (wRes) setWithdrawals(wRes.withdrawals);
       setPaySettings({
@@ -395,6 +430,28 @@ export function AdminDashboard({
     onDataChanged();
   }
 
+  async function saveContestSchedule(contestId: string) {
+    const draft = scheduleDraftById[contestId];
+    if (!draft) return;
+    setActionError('');
+    setActionMsg('');
+    setSavingScheduleId(contestId);
+    try {
+      const isoIst = draft.liveExamAt ? `${draft.liveExamAt}:00+05:30` : null;
+      await api.admin.updateContest(contestId, {
+        liveExamAt: isoIst,
+        liveExamNotice: draft.liveExamNotice.trim(),
+      });
+      setActionMsg('Live Exam Date, Time & Account Alert Message updated for all users.');
+      await loadAdminData();
+      onDataChanged();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to save schedule');
+    } finally {
+      setSavingScheduleId(null);
+    }
+  }
+
   async function removeContest(id: string) {
     await api.admin.deleteContest(id);
     await loadAdminData();
@@ -437,6 +494,21 @@ export function AdminDashboard({
     });
   }
 
+  function handleIncomeShareLevelsChange(nextLevelsRaw: number) {
+    if (!refDraft) return;
+    const nextLevels = Math.max(1, Math.min(50, Math.round(nextLevelsRaw || 1)));
+    const nextPercents = [...(refDraft.incomeSharePercents || [6, 6, 6])];
+    while (nextPercents.length < nextLevels) {
+      const prevLast = nextPercents[nextPercents.length - 1] ?? 6;
+      nextPercents.push(prevLast);
+    }
+    setRefDraft({
+      ...refDraft,
+      incomeShareMaxLevels: nextLevels,
+      incomeSharePercents: nextPercents.slice(0, nextLevels),
+    });
+  }
+
   async function saveReferralConfig(e: FormEvent) {
     e.preventDefault();
     if (!refDraft) return;
@@ -446,13 +518,32 @@ export function AdminDashboard({
     try {
       await api.admin.updateReferralSettings(refDraft);
       setActionMsg(
-        `Referral plan saved: ${refDraft.maxLevels} levels & ${refDraft.rankTiers.length} rank tiers updated.`
+        `Referral plan saved: Sponsor ${refDraft.sponsorEnabled ? `${refDraft.sponsorPercent}%` : 'OFF'}, ${refDraft.maxLevels} referral levels, and Team Income Share (${refDraft.incomeShareEnabled ? `${refDraft.incomeShareMaxLevels} levels` : 'OFF'}) updated.`
       );
       await loadAdminData();
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Failed to save referral settings');
     } finally {
       setRefSaving(false);
+    }
+  }
+
+  async function handleSettleIncomeShare() {
+    setActionError('');
+    setActionMsg('');
+    setSettlingIncomeShare(true);
+    try {
+      const res = await api.admin.settleMonthlyIncomeShare(incomeShareMonth || undefined);
+      setActionMsg(
+        `Monthly Team Income Share (${res.month}) checked: ${res.processedSourceEntries} earnings scanned, ${res.creditsIssued} new upline share credits (₹${res.totalDistributedInr.toFixed(2)}) issued.`
+      );
+      await loadAdminData();
+    } catch (err) {
+      setActionError(
+        err instanceof Error ? err.message : 'Failed to run monthly team income share settlement'
+      );
+    } finally {
+      setSettlingIncomeShare(false);
     }
   }
 
@@ -1247,37 +1338,93 @@ export function AdminDashboard({
             </form>
           )}
 
-          <div className="space-y-2.5">
-            {contests.map((c) => (
-              <div key={c._id} className="stage-subcard p-4 flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <p className="text-[11px] font-mono text-[#ffd45a]">
-                    {c.status.toUpperCase()} · {c.subject} · {c.questionCount} Qs · {c.durationMinutes}m
-                  </p>
-                  <h3 className="font-display text-base font-bold text-white">{c.title}</h3>
-                  <p className="text-xs font-mono text-[#4ade80] tabular-nums">
-                    Fee ₹{c.entryFeeInr} · Pool ₹{c.prizePoolInr.toLocaleString('en-IN')} · {c.enrolledCount} Enrolled
-                  </p>
+          <div className="space-y-3">
+            {contests.map((c) => {
+              const sched = scheduleDraftById[c._id] ?? {
+                liveExamAt: '',
+                liveExamNotice: c.liveExamNotice || '',
+              };
+              return (
+                <div key={c._id} className="stage-subcard p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <p className="text-[11px] font-mono text-[#ffd45a]">
+                        {c.status.toUpperCase()} · {c.subject} · {c.questionCount} Qs · {c.durationMinutes}m
+                      </p>
+                      <h3 className="font-display text-base font-bold text-white">{c.title}</h3>
+                      <p className="text-xs font-mono text-[#4ade80] tabular-nums">
+                        Fee ₹{c.entryFeeInr} · Pool ₹{c.prizePoolInr.toLocaleString('en-IN')} · {c.enrolledCount} Enrolled
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => toggleContestStatus(c)}
+                        className="stage-btn min-h-[40px] px-3 py-1.5 text-xs"
+                      >
+                        Set {c.status === 'live' ? 'Upcoming' : 'Live'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => removeContest(c._id)}
+                        aria-label="Delete contest"
+                        className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl bg-[#e03144]/20 border border-[#e03144]/60 text-[#ff7b8a]"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Live Exam Date/Time & Account Alert Message Editor */}
+                  <div className="pt-2.5 border-t border-white/10 grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
+                    <div className="sm:col-span-4 space-y-1">
+                      <label className="text-[10.5px] font-bold text-[#ffd45a] inline-flex items-center gap-1">
+                        <Calendar className="w-3 h-3" />
+                        Live Exam Date &amp; Time (IST)
+                      </label>
+                      <input
+                        type="datetime-local"
+                        value={sched.liveExamAt}
+                        onChange={(e) =>
+                          setScheduleDraftById((prev) => ({
+                            ...prev,
+                            [c._id]: { ...sched, liveExamAt: e.target.value },
+                          }))
+                        }
+                        className="stage-input w-full px-2.5 py-2 text-xs font-mono"
+                      />
+                    </div>
+                    <div className="sm:col-span-6 space-y-1">
+                      <label className="text-[10.5px] font-bold text-[#93c5fd] block">
+                        Schedule Alert Message (Shown in User Account)
+                      </label>
+                      <input
+                        type="text"
+                        value={sched.liveExamNotice}
+                        onChange={(e) =>
+                          setScheduleDraftById((prev) => ({
+                            ...prev,
+                            [c._id]: { ...sched, liveExamNotice: e.target.value },
+                          }))
+                        }
+                        placeholder="e.g. Level 2 Live Exam on 15 Dec at 8:00 PM IST..."
+                        className="stage-input w-full px-3 py-2 text-xs"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <button
+                        type="button"
+                        disabled={savingScheduleId === c._id}
+                        onClick={() => void saveContestSchedule(c._id)}
+                        className="stage-btn-gold w-full min-h-[38px] px-3 py-2 text-xs font-bold disabled:opacity-60"
+                      >
+                        {savingScheduleId === c._id ? 'Saving...' : 'Save Time'}
+                      </button>
+                    </div>
+                  </div>
                 </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => toggleContestStatus(c)}
-                    className="stage-btn min-h-[40px] px-3 py-1.5 text-xs"
-                  >
-                    Set {c.status === 'live' ? 'Upcoming' : 'Live'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => removeContest(c._id)}
-                    aria-label="Delete contest"
-                    className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl bg-[#e03144]/20 border border-[#e03144]/60 text-[#ff7b8a]"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
@@ -1727,11 +1874,17 @@ export function AdminDashboard({
       {tab === 'referrals' && refDraft && (
         <div className="space-y-4">
           {/* Metrics Strip */}
-          <div className="stage-card p-5 grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div className="stage-card p-5 grid grid-cols-2 sm:grid-cols-5 gap-3">
             <div className="stage-subcard p-3.5">
-              <p className="text-[11px] text-[#b9c3ff]">Commission Paid</p>
+              <p className="text-[11px] text-[#b9c3ff]">Sponsor + Level Paid</p>
               <p className="font-mono text-xl font-black text-[#ffd45a] tabular-nums mt-0.5">
                 ₹{(referralOverview?.metrics.totalReferralPaidInr ?? 0).toLocaleString('en-IN')}
+              </p>
+            </div>
+            <div className="stage-subcard p-3.5">
+              <p className="text-[11px] text-[#b9c3ff]">Team Income Share Paid</p>
+              <p className="font-mono text-xl font-black text-[#c084fc] tabular-nums mt-0.5">
+                ₹{(referralOverview?.metrics.totalIncomeSharePaidInr ?? 0).toLocaleString('en-IN')}
               </p>
             </div>
             <div className="stage-subcard p-3.5">
@@ -1747,23 +1900,23 @@ export function AdminDashboard({
               </p>
             </div>
             <div className="stage-subcard p-3.5">
-              <p className="text-[11px] text-[#b9c3ff]">Active Levels</p>
-              <p className="font-mono text-xl font-black text-[#38bdf8] tabular-nums mt-0.5">
-                {refDraft.maxLevels} Levels
+              <p className="text-[11px] text-[#b9c3ff]">Active Structure</p>
+              <p className="font-mono text-base sm:text-lg font-black text-[#38bdf8] tabular-nums mt-0.5">
+                SP {refDraft.sponsorEnabled ? `${refDraft.sponsorPercent}%` : 'OFF'} · {refDraft.maxLevels}L
               </p>
             </div>
           </div>
 
-          {/* Commission Levels & Rank Rewards Master Settings */}
+          {/* Commission Levels, Sponsor Income, Monthly Team Share & Rank Rewards Master Settings */}
           <form onSubmit={saveReferralConfig} className="stage-card p-5 space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="stage-heading font-display text-base font-black inline-flex items-center gap-2">
                   <Gift className="w-4 h-4 text-[#ffd45a]" />
-                  Multi-Level Referral Income Plan (Admin Controlled)
+                  Full Referral, Sponsor &amp; Team Income Plan (Admin Controlled)
                 </h2>
                 <p className="text-xs text-[#b9c3ff]">
-                  Control total referral income levels (expandable anytime up to 50 levels) and exact % earned per paid exam fee.
+                  Control Sponsor Income %, Multi-Level Commission % (expandable up to 50 levels), and Monthly Team Earning Share % anytime.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-3 text-xs">
@@ -1790,10 +1943,59 @@ export function AdminDashboard({
               </div>
             </div>
 
+            {/* Direct Sponsor Income Control */}
+            <div className="stage-subcard p-4 space-y-3 border-[#38bdf8]/40">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-xs sm:text-sm font-extrabold text-[#7dd3fc]">
+                    1. Direct Sponsor Income (Paid to Immediate Referrer)
+                  </h3>
+                  <p className="text-[11px] text-[#b9c3ff]">
+                    Awarded directly to the immediate sponsor alongside Level 1–{refDraft.maxLevels} commission whenever a referred user buys a package.
+                  </p>
+                </div>
+                <label className="inline-flex items-center gap-2 cursor-pointer text-xs font-bold text-white">
+                  <input
+                    type="checkbox"
+                    checked={refDraft.sponsorEnabled}
+                    onChange={(e) =>
+                      setRefDraft({ ...refDraft, sponsorEnabled: e.target.checked })
+                    }
+                    className="accent-[#38bdf8] w-4 h-4"
+                  />
+                  <span>Sponsor Income ON</span>
+                </label>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
+                <div className="space-y-1">
+                  <label className="block text-[11px] font-mono text-[#7dd3fc]">
+                    Sponsor Income (%)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.25"
+                    min={0}
+                    max={50}
+                    value={refDraft.sponsorPercent}
+                    onChange={(e) =>
+                      setRefDraft({ ...refDraft, sponsorPercent: Number(e.target.value) })
+                    }
+                    className="stage-input w-full px-3 py-2 text-sm font-mono font-bold"
+                  />
+                </div>
+                <div className="sm:col-span-2 text-xs text-[#cbd5ff]">
+                  Default is <strong className="text-[#ffd45a]">5%</strong>. Example: On ₹100 payment, direct sponsor receives ₹
+                  {refDraft.sponsorEnabled ? refDraft.sponsorPercent : 0} Sponsor Income + ₹
+                  {refDraft.levelPercents[0] ?? 0} Level 1 Commission.
+                </div>
+              </div>
+            </div>
+
+            {/* Multi-Level Package Commission Control */}
             <div className="stage-subcard p-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-xs font-bold text-[#ffd45a]">Max Levels:</span>
+                  <span className="text-xs font-bold text-[#ffd45a]">2. Level Income Max Levels:</span>
                   <button
                     type="button"
                     onClick={() => handleMaxLevelsChange(refDraft.maxLevels - 1)}
@@ -1826,11 +2028,13 @@ export function AdminDashboard({
                   </button>
                 </div>
                 <span className="text-xs font-mono text-[#4ade80] tabular-nums">
-                  Total Distributed:{' '}
-                  {refDraft.levelPercents
-                    .slice(0, refDraft.maxLevels)
-                    .reduce((s, v) => s + Number(v || 0), 0)
-                    .toFixed(2)}
+                  Sponsor + Levels Total:{' '}
+                  {(
+                    (refDraft.sponsorEnabled ? Number(refDraft.sponsorPercent || 0) : 0) +
+                    refDraft.levelPercents
+                      .slice(0, refDraft.maxLevels)
+                      .reduce((s, v) => s + Number(v || 0), 0)
+                  ).toFixed(2)}
                   % (Max 80%)
                 </span>
               </div>
@@ -1839,7 +2043,7 @@ export function AdminDashboard({
                 {refDraft.levelPercents.slice(0, refDraft.maxLevels).map((pct, idx) => (
                   <div key={idx} className="space-y-1">
                     <label className="block text-[11px] font-mono text-[#cbd5ff]">
-                      {getReferralLevelTitle(idx + 1)} (%)
+                      Level {idx + 1} · {getReferralLevelTitle(idx + 1)} (%)
                     </label>
                     <input
                       type="number"
@@ -1856,6 +2060,100 @@ export function AdminDashboard({
                     />
                   </div>
                 ))}
+              </div>
+            </div>
+
+            {/* Income Plan 2: Team Monthly Income Share (6% x 3 Levels Default) */}
+            <div className="stage-subcard p-4 space-y-3 border-[#c084fc]/45">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-xs sm:text-sm font-extrabold text-[#e9d5ff]">
+                    3. Team Earning Share / Monthly Royalty Income (Income on Team Income)
+                  </h3>
+                  <p className="text-[11px] text-[#b9c3ff]">
+                    When any member (User B) earns ₹100 in a month, these percentages distribute up B&apos;s upline chain (User A = Level 1, A&apos;s upline = Level 2, etc.).
+                  </p>
+                </div>
+                <label className="inline-flex items-center gap-2 cursor-pointer text-xs font-bold text-white">
+                  <input
+                    type="checkbox"
+                    checked={refDraft.incomeShareEnabled}
+                    onChange={(e) =>
+                      setRefDraft({ ...refDraft, incomeShareEnabled: e.target.checked })
+                    }
+                    className="accent-[#c084fc] w-4 h-4"
+                  />
+                  <span>Team Income Share ON</span>
+                </label>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-bold text-[#e9d5ff]">Share Levels:</span>
+                  <button
+                    type="button"
+                    onClick={() => handleIncomeShareLevelsChange(refDraft.incomeShareMaxLevels - 1)}
+                    className="stage-btn min-w-[34px] min-h-[34px] px-2.5 text-sm font-black"
+                  >
+                    −
+                  </button>
+                  <input
+                    type="number"
+                    min={1}
+                    max={50}
+                    value={refDraft.incomeShareMaxLevels}
+                    onChange={(e) => handleIncomeShareLevelsChange(Number(e.target.value))}
+                    className="stage-input w-16 px-2 py-1.5 text-center font-mono text-sm font-black"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleIncomeShareLevelsChange(refDraft.incomeShareMaxLevels + 1)}
+                    className="stage-btn min-w-[34px] min-h-[34px] px-2.5 text-sm font-black"
+                  >
+                    +
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleIncomeShareLevelsChange(refDraft.incomeShareMaxLevels + 1)}
+                    className="stage-btn min-h-[34px] px-3 py-1 text-xs font-bold inline-flex items-center gap-1"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Add Share Level {Math.min(50, refDraft.incomeShareMaxLevels + 1)}
+                  </button>
+                </div>
+                <span className="text-xs font-mono text-[#e9d5ff] tabular-nums">
+                  Total Share Distributed:{' '}
+                  {(refDraft.incomeSharePercents || [])
+                    .slice(0, refDraft.incomeShareMaxLevels)
+                    .reduce((s, v) => s + Number(v || 0), 0)
+                    .toFixed(2)}
+                  % (Max 80%)
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+                {(refDraft.incomeSharePercents || [])
+                  .slice(0, refDraft.incomeShareMaxLevels)
+                  .map((pct, idx) => (
+                    <div key={idx} className="space-y-1">
+                      <label className="block text-[11px] font-mono text-[#e9d5ff]">
+                        Share Level {idx + 1} (%)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.25"
+                        min={0}
+                        max={50}
+                        value={pct}
+                        onChange={(e) => {
+                          const updated = [...refDraft.incomeSharePercents];
+                          updated[idx] = Number(e.target.value);
+                          setRefDraft({ ...refDraft, incomeSharePercents: updated });
+                        }}
+                        className="stage-input w-full px-3 py-2 text-sm font-mono font-bold"
+                      />
+                    </div>
+                  ))}
               </div>
             </div>
 
@@ -2018,10 +2316,39 @@ export function AdminDashboard({
                 disabled={refSaving}
                 className="stage-btn-gold min-h-[44px] px-6 py-2.5 text-xs font-black disabled:opacity-60"
               >
-                {refSaving ? 'Saving Plan...' : 'Save Referral & Level Rewards'}
+                {refSaving ? 'Saving Plan...' : 'Save Complete Referral & Income Share Plan'}
               </button>
             </div>
           </form>
+
+          {/* Monthly Team Income Share Catch-Up Settlement */}
+          <div className="stage-card p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h3 className="stage-heading font-display text-sm font-black">
+                Monthly Team Income Share Settlement / Catch-Up (IST)
+              </h3>
+              <p className="text-xs text-[#b9c3ff]">
+                Team Income Share credits automatically in real time as members earn. Use this anytime to scan and settle any unshared earnings for a month (idempotent — zero duplicates).
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <input
+                type="month"
+                value={incomeShareMonth}
+                onChange={(e) => setIncomeShareMonth(e.target.value)}
+                aria-label="Settlement month"
+                className="stage-input px-3 py-2 text-xs font-mono"
+              />
+              <button
+                type="button"
+                disabled={settlingIncomeShare}
+                onClick={() => void handleSettleIncomeShare()}
+                className="stage-btn min-h-[40px] px-4 py-2 text-xs font-bold disabled:opacity-60"
+              >
+                {settlingIncomeShare ? 'Settling...' : 'Run Monthly Settlement'}
+              </button>
+            </div>
+          </div>
 
           {/* Manual Level / Rank Reward / Wallet Adjustment */}
           {referralOverview && referralOverview.leaders.length > 0 && (
@@ -2131,10 +2458,18 @@ export function AdminDashboard({
                         <div className="min-w-0">
                           <p className="font-bold text-white truncate">
                             {row.beneficiaryName} ·{' '}
-                            {row.entryType === 'rank_reward'
+                            {row.entryType === 'sponsor_income'
+                              ? `Sponsor Income (${row.percent}%)`
+                              : row.entryType === 'income_override'
+                              ? `Team Income Share L${row.level} (${row.percent}%)`
+                              : row.entryType === 'rank_reward'
                               ? `Rank ${row.rankTitle}`
                               : row.entryType === 'admin_adjustment'
                               ? 'Admin Adj'
+                              : row.entryType === 'withdrawal_request'
+                              ? 'Withdrawal Requested'
+                              : row.entryType === 'withdrawal_refund'
+                              ? 'Withdrawal Refunded'
                               : `${getReferralLevelTitle(row.level)} (${row.percent}%)`}
                           </p>
                           <p className="text-[11px] text-[#b9c3ff] truncate">{row.note}</p>
@@ -2167,7 +2502,7 @@ export function AdminDashboard({
                   Daily Transaction &amp; Contest Join Report (IST)
                 </h2>
                 <p className="text-xs text-[#b9c3ff] mt-0.5">
-                  ₹30, ₹50 aur ₹100 contests me kis date me kitne users ne join kiya — filter karein aur Excel/CSV download karein.
+                  Track date-wise user entries and revenue across ₹30, ₹50, and ₹100 contests, filter records, and export Excel/CSV reports.
                 </p>
               </div>
 

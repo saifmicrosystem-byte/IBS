@@ -185,12 +185,17 @@ export function Navbar({
                             onNavigate('overview');
                           }
                         }}
-                        className="w-full text-left p-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 transition-colors"
+                        className="w-full text-left p-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 transition-colors space-y-0.5"
                       >
                         <p className="text-xs font-bold text-white truncate">{c.title}</p>
                         <p className="text-[11px] font-mono text-[#ffc83d] tabular-nums">
                           Exam Fee ₹{c.entryFeeInr} · Win ₹{c.prizePoolInr.toLocaleString('en-IN')}
                         </p>
+                        {c.liveExamNotice && (
+                          <p className="text-[10px] text-[#bfdbfe] line-clamp-2">
+                            📅 {c.liveExamNotice}
+                          </p>
+                        )}
                       </button>
                     ))}
                   </div>

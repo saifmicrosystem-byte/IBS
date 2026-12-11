@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { and, desc, eq, gte, inArray, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, ne, sql } from 'drizzle-orm';
 import { pgDb } from '../../src/db/index.ts';
 import {
   payments,
@@ -12,6 +12,45 @@ import {
 import { getReferralLevelTitle } from '../../src/lib/referralLevels.ts';
 
 export const DEFAULT_LEVEL_PERCENTS = [5, 7, 10];
+export const DEFAULT_SPONSOR_PERCENT = 5;
+export const DEFAULT_INCOME_SHARE_PERCENTS = [6, 6, 6];
+
+let schemaReadyPromise: Promise<void> | null = null;
+
+async function ensureReferralSchemaReady(): Promise<void> {
+  if (!schemaReadyPromise) {
+    schemaReadyPromise = (async () => {
+      const existingCols = await pgDb.execute(sql`
+        SELECT column_name
+        FROM information_schema.columns
+        WHERE table_schema = 'public'
+          AND table_name = 'referral_settings'
+          AND column_name IN (
+            'sponsor_enabled',
+            'sponsor_percent_bps',
+            'income_share_enabled',
+            'income_share_max_levels',
+            'income_share_percents'
+          );
+      `);
+      if ((existingCols.rows?.length ?? 0) >= 5) {
+        return;
+      }
+      await pgDb.execute(sql`
+        ALTER TABLE referral_settings
+          ADD COLUMN IF NOT EXISTS sponsor_enabled boolean NOT NULL DEFAULT true,
+          ADD COLUMN IF NOT EXISTS sponsor_percent_bps integer NOT NULL DEFAULT 500,
+          ADD COLUMN IF NOT EXISTS income_share_enabled boolean NOT NULL DEFAULT true,
+          ADD COLUMN IF NOT EXISTS income_share_max_levels integer NOT NULL DEFAULT 3,
+          ADD COLUMN IF NOT EXISTS income_share_percents jsonb NOT NULL DEFAULT '[6, 6, 6]'::jsonb;
+      `);
+    })().catch((err) => {
+      schemaReadyPromise = null;
+      throw err;
+    });
+  }
+  await schemaReadyPromise;
+}
 
 export const DEFAULT_RANK_TIERS: RankRewardTierRecord[] = [
   {
@@ -119,10 +158,103 @@ export async function ensureUserReferralCode(userId: number): Promise<string> {
   return updated?.referralCode || code;
 }
 
-export async function getOrCreateReferralSettings() {
+export const REFERRAL_UNLOCK_MIN_PACKAGE_INR = 100;
+
+export async function hasUnlocked100PackageReferral(user: {
+  id: number;
+  uid?: string | null;
+}): Promise<boolean> {
+  const userKeys = Array.from(
+    new Set([String(user.id), user.uid || ''].filter((k) => k.length > 0))
+  );
+  if (userKeys.length === 0) return false;
+
+  const rows = await pgDb
+    .select({ id: payments.id })
+    .from(payments)
+    .where(
+      and(
+        inArray(payments.userId, userKeys),
+        eq(payments.status, 'paid'),
+        gte(payments.amountInr, REFERRAL_UNLOCK_MIN_PACKAGE_INR),
+        ne(payments.gateway, 'free_test')
+      )
+    )
+    .limit(1);
+
+  return rows.length > 0;
+}
+
+export async function getUserReferralAccess(userIdOrUid: string): Promise<{
+  unlocked: boolean;
+  referralCode: string;
+}> {
+  const user = await resolveNumericUser(userIdOrUid);
+  if (!user) {
+    return { unlocked: false, referralCode: '' };
+  }
+  const unlocked = await hasUnlocked100PackageReferral(user);
+  if (!unlocked) {
+    return { unlocked: false, referralCode: '' };
+  }
+  const referralCode = await ensureUserReferralCode(user.id);
+  return { unlocked: true, referralCode };
+}
+
+export interface FormattedReferralSettings {
+  id: number;
+  enabled: boolean;
+  maxLevels: number;
+  levelPercents: number[];
+  sponsorEnabled: boolean;
+  sponsorPercent: number;
+  incomeShareEnabled: boolean;
+  incomeShareMaxLevels: number;
+  incomeSharePercents: number[];
+  rankRewardsEnabled: boolean;
+  rankTiers: RankRewardTierRecord[];
+}
+
+function normalizePercentArray(raw: unknown, count: number, fallbackList: number[], defaultTail: number): number[] {
+  const arr = Array.isArray(raw) ? raw : [];
+  const out: number[] = [];
+  for (let i = 0; i < count; i++) {
+    const val = Number(arr[i] ?? fallbackList[i] ?? defaultTail);
+    const clamped = Number.isFinite(val) ? Math.max(0, Math.min(50, Math.round(val * 100) / 100)) : defaultTail;
+    out.push(clamped);
+  }
+  return out;
+}
+
+function formatReferralSettings(row: typeof referralSettings.$inferSelect): FormattedReferralSettings {
+  const maxLevels = Math.max(1, Math.min(50, Number(row.maxLevels) || 3));
+  const incomeShareMaxLevels = Math.max(1, Math.min(50, Number(row.incomeShareMaxLevels) || 3));
+  const rawSponsorBps = Number.isFinite(Number(row.sponsorPercentBps)) ? Number(row.sponsorPercentBps) : 500;
+  return {
+    id: row.id,
+    enabled: Boolean(row.enabled),
+    maxLevels,
+    levelPercents: normalizePercentArray(row.levelPercents, maxLevels, DEFAULT_LEVEL_PERCENTS, 1),
+    sponsorEnabled: row.sponsorEnabled !== false,
+    sponsorPercent: Math.max(0, Math.min(50, Number((rawSponsorBps / 100).toFixed(2)))),
+    incomeShareEnabled: row.incomeShareEnabled !== false,
+    incomeShareMaxLevels,
+    incomeSharePercents: normalizePercentArray(
+      row.incomeSharePercents,
+      incomeShareMaxLevels,
+      DEFAULT_INCOME_SHARE_PERCENTS,
+      6
+    ),
+    rankRewardsEnabled: Boolean(row.rankRewardsEnabled),
+    rankTiers: Array.isArray(row.rankTiers) ? row.rankTiers : DEFAULT_RANK_TIERS,
+  };
+}
+
+export async function getOrCreateReferralSettings(): Promise<FormattedReferralSettings> {
+  await ensureReferralSchemaReady();
   const [row] = await pgDb.select().from(referralSettings).limit(1);
   if (row) {
-    return row;
+    return formatReferralSettings(row);
   }
   const [inserted] = await pgDb
     .insert(referralSettings)
@@ -130,33 +262,68 @@ export async function getOrCreateReferralSettings() {
       enabled: true,
       maxLevels: 3,
       levelPercents: DEFAULT_LEVEL_PERCENTS,
+      sponsorEnabled: true,
+      sponsorPercentBps: DEFAULT_SPONSOR_PERCENT * 100,
+      incomeShareEnabled: true,
+      incomeShareMaxLevels: 3,
+      incomeSharePercents: DEFAULT_INCOME_SHARE_PERCENTS,
       rankRewardsEnabled: true,
       rankTiers: DEFAULT_RANK_TIERS,
     })
     .returning();
-  return inserted;
+  return formatReferralSettings(inserted);
 }
 
 export async function updateReferralSettings(input: {
   enabled: boolean;
   maxLevels: number;
   levelPercents: number[];
+  sponsorEnabled?: boolean;
+  sponsorPercent?: number;
+  incomeShareEnabled?: boolean;
+  incomeShareMaxLevels?: number;
+  incomeSharePercents?: number[];
   rankRewardsEnabled: boolean;
   rankTiers: RankRewardTierRecord[];
-}) {
+}): Promise<FormattedReferralSettings> {
   const current = await getOrCreateReferralSettings();
   const maxLevels = Math.max(1, Math.min(50, Math.round(input.maxLevels)));
+  const sponsorEnabled = input.sponsorEnabled !== undefined ? Boolean(input.sponsorEnabled) : current.sponsorEnabled;
+  const rawSponsorPct = input.sponsorPercent !== undefined ? Number(input.sponsorPercent) : current.sponsorPercent;
+  const sponsorPercent = Math.max(0, Math.min(50, Math.round((Number.isFinite(rawSponsorPct) ? rawSponsorPct : 0) * 100) / 100));
+  const sponsorPercentBps = Math.round(sponsorPercent * 100);
 
   const normalizedPercents: number[] = [];
   for (let i = 0; i < maxLevels; i++) {
-    const rawVal = Number(input.levelPercents[i] ?? (i === 0 ? 10 : Math.max(0.25, 5 - i)));
-    const clamped = Math.max(0, Math.min(50, Math.round(rawVal * 100) / 100));
+    const rawVal = Number(input.levelPercents[i] ?? (i === 0 ? 5 : Math.max(0.25, 5 - i)));
+    const clamped = Math.max(0, Math.min(50, Math.round((Number.isFinite(rawVal) ? rawVal : 0) * 100) / 100));
     normalizedPercents.push(clamped);
   }
 
-  const totalPct = normalizedPercents.reduce((sum, v) => sum + v, 0);
-  if (totalPct > 80) {
-    throw new Error(`Combined multi-level commission (${totalPct}%) cannot exceed 80% of entry fee`);
+  const totalEntryPct = (sponsorEnabled ? sponsorPercent : 0) + normalizedPercents.reduce((sum, v) => sum + v, 0);
+  if (totalEntryPct > 80) {
+    throw new Error(`Combined Sponsor + Level commission (${totalEntryPct.toFixed(2)}%) cannot exceed 80% of entry fee`);
+  }
+
+  const incomeShareEnabled =
+    input.incomeShareEnabled !== undefined ? Boolean(input.incomeShareEnabled) : current.incomeShareEnabled;
+  const incomeShareMaxLevels = Math.max(
+    1,
+    Math.min(50, Math.round(input.incomeShareMaxLevels ?? current.incomeShareMaxLevels))
+  );
+  const rawShareArr = Array.isArray(input.incomeSharePercents)
+    ? input.incomeSharePercents
+    : current.incomeSharePercents;
+  const normalizedIncomeSharePercents: number[] = [];
+  for (let i = 0; i < incomeShareMaxLevels; i++) {
+    const rawVal = Number(rawShareArr[i] ?? 6);
+    const clamped = Math.max(0, Math.min(50, Math.round((Number.isFinite(rawVal) ? rawVal : 0) * 100) / 100));
+    normalizedIncomeSharePercents.push(clamped);
+  }
+
+  const totalIncomeSharePct = normalizedIncomeSharePercents.reduce((sum, v) => sum + v, 0);
+  if (totalIncomeSharePct > 80) {
+    throw new Error(`Combined Team Income Share (${totalIncomeSharePct.toFixed(2)}%) cannot exceed 80%`);
   }
 
   const cleanTiers: RankRewardTierRecord[] = input.rankTiers
@@ -178,6 +345,11 @@ export async function updateReferralSettings(input: {
       enabled: Boolean(input.enabled),
       maxLevels,
       levelPercents: normalizedPercents,
+      sponsorEnabled,
+      sponsorPercentBps,
+      incomeShareEnabled,
+      incomeShareMaxLevels,
+      incomeSharePercents: normalizedIncomeSharePercents,
       rankRewardsEnabled: Boolean(input.rankRewardsEnabled),
       rankTiers: cleanTiers,
       updatedAt: new Date(),
@@ -185,7 +357,7 @@ export async function updateReferralSettings(input: {
     .where(eq(referralSettings.id, current.id))
     .returning();
 
-  return updated;
+  return formatReferralSettings(updated);
 }
 
 export async function bindReferralByCode(
@@ -230,6 +402,14 @@ export async function bindReferralByCode(
   }
   if (sponsor.id === targetUserId) {
     return { bound: false, reason: 'You cannot refer your own account' };
+  }
+
+  const sponsorUnlocked = await hasUnlocked100PackageReferral(sponsor);
+  if (!sponsorUnlocked) {
+    return {
+      bound: false,
+      reason: 'This referral code is not active yet. Only ₹100 package members can refer others.',
+    };
   }
 
   // Prevent referral cycles by walking up the sponsor's upline
@@ -364,6 +544,104 @@ function measureUserTeam(
   };
 }
 
+export async function distributeIncomeShareForEarning(params: {
+  sourceTxKey: string;
+  earnerUserId: number;
+  earnerName: string;
+  amountPaise: number;
+  contestTitle?: string;
+  settings?: FormattedReferralSettings;
+}): Promise<{ creditsIssued: number; totalDistributedPaise: number }> {
+  if (!params.sourceTxKey || params.amountPaise <= 0) {
+    return { creditsIssued: 0, totalDistributedPaise: 0 };
+  }
+  const settings = params.settings ?? (await getOrCreateReferralSettings());
+  if (!settings.incomeShareEnabled || settings.incomeShareMaxLevels < 1) {
+    return { creditsIssued: 0, totalDistributedPaise: 0 };
+  }
+
+  const [earner] = await pgDb
+    .select({ id: users.id, name: users.name, referredByUserId: users.referredByUserId })
+    .from(users)
+    .where(eq(users.id, params.earnerUserId))
+    .limit(1);
+
+  if (!earner || !earner.referredByUserId) {
+    return { creditsIssued: 0, totalDistributedPaise: 0 };
+  }
+
+  const uplineChain: Array<{ level: number; user: typeof users.$inferSelect }> = [];
+  const visited = new Set<number>([earner.id]);
+  let cursorId: number | null = earner.referredByUserId;
+
+  for (let level = 1; level <= settings.incomeShareMaxLevels && cursorId; level++) {
+    if (visited.has(cursorId)) break;
+    visited.add(cursorId);
+
+    const [uplineUser] = await pgDb
+      .select()
+      .from(users)
+      .where(eq(users.id, cursorId))
+      .limit(1);
+
+    if (!uplineUser) break;
+    uplineChain.push({ level, user: uplineUser });
+    cursorId = uplineUser.referredByUserId;
+  }
+
+  if (uplineChain.length === 0) {
+    return { creditsIssued: 0, totalDistributedPaise: 0 };
+  }
+
+  let creditsIssued = 0;
+  let totalDistributedPaise = 0;
+
+  await pgDb.transaction(async (tx) => {
+    for (const node of uplineChain) {
+      const pct = Number(settings.incomeSharePercents[node.level - 1] ?? 0);
+      if (!Number.isFinite(pct) || pct <= 0) continue;
+
+      const percentBps = Math.round(pct * 100);
+      const sharePaise = Math.round((params.amountPaise * percentBps) / 10000);
+      if (sharePaise <= 0) continue;
+
+      const txKey = `inc_${params.sourceTxKey}_L${node.level}`;
+      const inserted = await tx
+        .insert(referralCommissions)
+        .values({
+          txKey,
+          beneficiaryUserId: node.user.id,
+          beneficiaryName: node.user.name,
+          sourceUserId: earner.id,
+          sourceUserName: params.earnerName || earner.name,
+          contestTitle: params.contestTitle || 'Monthly Team Income Share',
+          entryType: 'income_override',
+          level: node.level,
+          percentBps,
+          baseAmountPaise: params.amountPaise,
+          amountPaise: sharePaise,
+          note: `Team Income Share Level ${node.level} (${pct}%) on ${params.earnerName || earner.name}'s ₹${(params.amountPaise / 100).toFixed(2)} earning`,
+        })
+        .onConflictDoNothing({ target: referralCommissions.txKey })
+        .returning({ id: referralCommissions.id });
+
+      if (inserted.length > 0) {
+        creditsIssued += 1;
+        totalDistributedPaise += sharePaise;
+        await tx
+          .update(users)
+          .set({
+            walletBalancePaise: sql`${users.walletBalancePaise} + ${sharePaise}`,
+            totalReferralEarnedPaise: sql`${users.totalReferralEarnedPaise} + ${sharePaise}`,
+          })
+          .where(eq(users.id, node.user.id));
+      }
+    }
+  });
+
+  return { creditsIssued, totalDistributedPaise };
+}
+
 export async function evaluateRankRewardsForAncestors(ancestorIds: number[]): Promise<void> {
   if (ancestorIds.length === 0) return;
   const settings = await getOrCreateReferralSettings();
@@ -380,6 +658,7 @@ export async function evaluateRankRewardsForAncestors(ancestorIds: number[]): Pr
     const teamPaidInr = Math.floor(metrics.teamPaidVolumePaise / 100);
 
     let highestQualifiedTitle: string | null = null;
+    const newlyUnlocked: Array<{ txKey: string; rewardPaise: number; title: string }> = [];
 
     for (const tier of sortedTiers) {
       const qualifies =
@@ -394,7 +673,7 @@ export async function evaluateRankRewardsForAncestors(ancestorIds: number[]): Pr
       const rewardPaise = tier.rewardInr * 100;
       const txKey = `rank_${ancestorId}_${tier.id}`;
 
-      await pgDb.transaction(async (tx) => {
+      const wasInserted = await pgDb.transaction(async (tx) => {
         const inserted = await tx
           .insert(referralCommissions)
           .values({
@@ -424,8 +703,14 @@ export async function evaluateRankRewardsForAncestors(ancestorIds: number[]): Pr
               currentRankTitle: tier.title,
             })
             .where(eq(users.id, ancestorId));
+          return true;
         }
+        return false;
       });
+
+      if (wasInserted) {
+        newlyUnlocked.push({ txKey, rewardPaise, title: tier.title });
+      }
     }
 
     if (highestQualifiedTitle && highestQualifiedTitle !== ancestor.currentRankTitle) {
@@ -433,6 +718,17 @@ export async function evaluateRankRewardsForAncestors(ancestorIds: number[]): Pr
         .update(users)
         .set({ currentRankTitle: highestQualifiedTitle })
         .where(eq(users.id, ancestorId));
+    }
+
+    for (const unlocked of newlyUnlocked) {
+      await distributeIncomeShareForEarning({
+        sourceTxKey: unlocked.txKey,
+        earnerUserId: ancestorId,
+        earnerName: ancestor.name,
+        amountPaise: unlocked.rewardPaise,
+        contestTitle: `${unlocked.title} Milestone`,
+        settings,
+      });
     }
   }
 }
@@ -457,7 +753,7 @@ export async function distributeReferralRewardsForPayment(payment: {
   const visited = new Set<number>([payer.id]);
   let cursorId = payer.referredByUserId;
 
-  const maxWalk = Math.max(settings.maxLevels, 60);
+  const maxWalk = Math.max(settings.maxLevels, settings.incomeShareMaxLevels, 60);
   for (let level = 1; level <= maxWalk && cursorId; level++) {
     if (visited.has(cursorId)) break;
     visited.add(cursorId);
@@ -475,8 +771,66 @@ export async function distributeReferralRewardsForPayment(payment: {
 
   if (uplineChain.length === 0) return;
 
-  if (settings.enabled) {
-    await pgDb.transaction(async (tx) => {
+  const creditedForIncomeShare: Array<{
+    txKey: string;
+    earnerUserId: number;
+    earnerName: string;
+    amountPaise: number;
+    contestTitle: string;
+  }> = [];
+
+  await pgDb.transaction(async (tx) => {
+    // 1. Direct Sponsor Income (e.g. 5% to immediate sponsor)
+    if (settings.sponsorEnabled && settings.sponsorPercent > 0 && uplineChain[0]) {
+      const directSponsor = uplineChain[0].user;
+      const sponsorPct = settings.sponsorPercent;
+      const sponsorBps = Math.round(sponsorPct * 100);
+      const sponsorPaise = Math.round((baseAmountPaise * sponsorBps) / 10000);
+      if (sponsorPaise > 0) {
+        const sponsorTxKey = `sponsor_${payment.orderId}`;
+        const insertedSponsor = await tx
+          .insert(referralCommissions)
+          .values({
+            txKey: sponsorTxKey,
+            beneficiaryUserId: directSponsor.id,
+            beneficiaryName: directSponsor.name,
+            sourceUserId: payer.id,
+            sourceUserName: payer.name,
+            contestId: payment.contestId,
+            contestTitle: payment.contestTitle,
+            paymentOrderId: payment.orderId,
+            entryType: 'sponsor_income',
+            level: 1,
+            percentBps: sponsorBps,
+            baseAmountPaise,
+            amountPaise: sponsorPaise,
+            note: `Sponsor Income (${sponsorPct}%) on ${payer.name}'s ₹${payment.amountInr} quiz entry`,
+          })
+          .onConflictDoNothing({ target: referralCommissions.txKey })
+          .returning({ id: referralCommissions.id });
+
+        if (insertedSponsor.length > 0) {
+          await tx
+            .update(users)
+            .set({
+              walletBalancePaise: sql`${users.walletBalancePaise} + ${sponsorPaise}`,
+              totalReferralEarnedPaise: sql`${users.totalReferralEarnedPaise} + ${sponsorPaise}`,
+            })
+            .where(eq(users.id, directSponsor.id));
+
+          creditedForIncomeShare.push({
+            txKey: sponsorTxKey,
+            earnerUserId: directSponsor.id,
+            earnerName: directSponsor.name,
+            amountPaise: sponsorPaise,
+            contestTitle: payment.contestTitle,
+          });
+        }
+      }
+    }
+
+    // 2. Multi-Level Ambassador Commissions (Level 1: 5%, Level 2: 7%, Level 3: 10%, etc.)
+    if (settings.enabled) {
       for (const node of uplineChain) {
         if (node.level > settings.maxLevels) break;
         const pct = Number(settings.levelPercents[node.level - 1] ?? 0);
@@ -516,8 +870,28 @@ export async function distributeReferralRewardsForPayment(payment: {
               totalReferralEarnedPaise: sql`${users.totalReferralEarnedPaise} + ${amountPaise}`,
             })
             .where(eq(users.id, node.user.id));
+
+          creditedForIncomeShare.push({
+            txKey,
+            earnerUserId: node.user.id,
+            earnerName: node.user.name,
+            amountPaise,
+            contestTitle: payment.contestTitle,
+          });
         }
       }
+    }
+  });
+
+  // 3. Distribute 3-Level Team Income Share (e.g. 6% x 3 levels) on each member's earned income
+  for (const item of creditedForIncomeShare) {
+    await distributeIncomeShareForEarning({
+      sourceTxKey: item.txKey,
+      earnerUserId: item.earnerUserId,
+      earnerName: item.earnerName,
+      amountPaise: item.amountPaise,
+      contestTitle: item.contestTitle,
+      settings,
     });
   }
 
@@ -530,7 +904,8 @@ export async function getUserReferralDashboard(userIdOrUid: string) {
     throw new Error('User not found');
   }
 
-  const referralCode = await ensureUserReferralCode(user.id);
+  const referralUnlocked = await hasUnlocked100PackageReferral(user);
+  const referralCode = referralUnlocked ? await ensureUserReferralCode(user.id) : '';
   const settings = await getOrCreateReferralSettings();
   const { usersById, childrenByParent, paidByUserKey } = await computeDownlineMetricsMap();
   const metrics = measureUserTeam(user.id, usersById, childrenByParent, paidByUserKey, Math.max(settings.maxLevels, 20));
@@ -616,11 +991,49 @@ export async function getUserReferralDashboard(userIdOrUid: string) {
     .orderBy(desc(withdrawalRequests.createdAt))
     .limit(30);
 
+  const istNow = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+  }).format(new Date());
+  const currentMonthKey = istNow.slice(0, 7);
+
+  const [monthlyPrimaryRow] = await pgDb
+    .select({
+      totalPaise: sql<number>`coalesce(sum(${referralCommissions.amountPaise}), 0)::bigint`,
+    })
+    .from(referralCommissions)
+    .where(
+      and(
+        eq(referralCommissions.beneficiaryUserId, user.id),
+        inArray(referralCommissions.entryType, ['sponsor_income', 'referral_commission', 'rank_reward', 'admin_adjustment']),
+        gte(referralCommissions.amountPaise, 1),
+        sql`to_char(${referralCommissions.createdAt} AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM') = ${currentMonthKey}`
+      )
+    );
+
+  const [incomeShareTotalsRow] = await pgDb
+    .select({
+      totalPaise: sql<number>`coalesce(sum(${referralCommissions.amountPaise}), 0)::bigint`,
+    })
+    .from(referralCommissions)
+    .where(
+      and(
+        eq(referralCommissions.beneficiaryUserId, user.id),
+        eq(referralCommissions.entryType, 'income_override')
+      )
+    );
+
   return {
+    referralUnlocked,
     referralCode,
     walletBalanceInr: Number((user.walletBalancePaise / 100).toFixed(2)),
+    bonusBalanceInr: Number(((user.bonusBalancePaise ?? 0) / 100).toFixed(2)),
+    checkinDaysCount: user.checkinDaysCount ?? 0,
     totalReferralEarnedInr: Number((user.totalReferralEarnedPaise / 100).toFixed(2)),
     totalRankRewardInr: Number((user.totalRankRewardPaise / 100).toFixed(2)),
+    thisMonthEarningInr: Number(((Number(monthlyPrimaryRow?.totalPaise) || 0) / 100).toFixed(2)),
+    totalIncomeShareEarnedInr: Number(((Number(incomeShareTotalsRow?.totalPaise) || 0) / 100).toFixed(2)),
     currentRankTitle: user.currentRankTitle || 'Member',
     directReferralsCount: metrics.directs,
     totalTeamSize: metrics.teamSize,
@@ -631,6 +1044,11 @@ export async function getUserReferralDashboard(userIdOrUid: string) {
       enabled: settings.enabled,
       maxLevels: settings.maxLevels,
       levelPercents: settings.levelPercents,
+      sponsorEnabled: settings.sponsorEnabled,
+      sponsorPercent: settings.sponsorPercent,
+      incomeShareEnabled: settings.incomeShareEnabled,
+      incomeShareMaxLevels: settings.incomeShareMaxLevels,
+      incomeSharePercents: settings.incomeSharePercents,
       rankRewardsEnabled: settings.rankRewardsEnabled,
     },
     teamByLevel,
@@ -664,7 +1082,8 @@ export async function getAdminReferralOverview() {
 
   const [totals] = await pgDb
     .select({
-      totalReferralPaise: sql<number>`coalesce(sum(case when ${referralCommissions.entryType} = 'referral_commission' then ${referralCommissions.amountPaise} else 0 end), 0)::bigint`,
+      totalReferralPaise: sql<number>`coalesce(sum(case when ${referralCommissions.entryType} in ('referral_commission', 'sponsor_income') then ${referralCommissions.amountPaise} else 0 end), 0)::bigint`,
+      totalIncomeSharePaise: sql<number>`coalesce(sum(case when ${referralCommissions.entryType} = 'income_override' then ${referralCommissions.amountPaise} else 0 end), 0)::bigint`,
       totalRankPaise: sql<number>`coalesce(sum(case when ${referralCommissions.entryType} = 'rank_reward' then ${referralCommissions.amountPaise} else 0 end), 0)::bigint`,
       totalAdjustmentPaise: sql<number>`coalesce(sum(case when ${referralCommissions.entryType} = 'admin_adjustment' then ${referralCommissions.amountPaise} else 0 end), 0)::bigint`,
     })
@@ -697,11 +1116,17 @@ export async function getAdminReferralOverview() {
       enabled: settings.enabled,
       maxLevels: settings.maxLevels,
       levelPercents: settings.levelPercents,
+      sponsorEnabled: settings.sponsorEnabled,
+      sponsorPercent: settings.sponsorPercent,
+      incomeShareEnabled: settings.incomeShareEnabled,
+      incomeShareMaxLevels: settings.incomeShareMaxLevels,
+      incomeSharePercents: settings.incomeSharePercents,
       rankRewardsEnabled: settings.rankRewardsEnabled,
       rankTiers: settings.rankTiers,
     },
     metrics: {
       totalReferralPaidInr: Number(((Number(totals?.totalReferralPaise) || 0) / 100).toFixed(2)),
+      totalIncomeSharePaidInr: Number(((Number(totals?.totalIncomeSharePaise) || 0) / 100).toFixed(2)),
       totalRankPaidInr: Number(((Number(totals?.totalRankPaise) || 0) / 100).toFixed(2)),
       totalAdjustmentInr: Number(((Number(totals?.totalAdjustmentPaise) || 0) / 100).toFixed(2)),
       referredUsersCount: Array.from(usersById.values()).filter((u) => Boolean(u.referredByUserId)).length,
@@ -774,7 +1199,77 @@ export async function adminGrantManualReward(params: {
       .where(eq(users.id, target.id));
   });
 
+  if (amountPaise > 0) {
+    await distributeIncomeShareForEarning({
+      sourceTxKey: txKey,
+      earnerUserId: target.id,
+      earnerName: target.name,
+      amountPaise,
+      contestTitle: params.rankTitle || 'Monthly / Wallet Bonus Earning',
+    });
+  }
+
   return { ok: true, txKey };
+}
+
+export async function settleMonthlyIncomeShare(monthKeyInput?: string): Promise<{
+  month: string;
+  processedSourceEntries: number;
+  creditsIssued: number;
+  totalDistributedInr: number;
+}> {
+  const settings = await getOrCreateReferralSettings();
+  const defaultMonth = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+  })
+    .format(new Date())
+    .slice(0, 7);
+
+  const month =
+    monthKeyInput && /^\d{4}-\d{2}$/.test(monthKeyInput.trim())
+      ? monthKeyInput.trim()
+      : defaultMonth;
+
+  const sourceRows = await pgDb
+    .select()
+    .from(referralCommissions)
+    .where(
+      and(
+        inArray(referralCommissions.entryType, [
+          'sponsor_income',
+          'referral_commission',
+          'rank_reward',
+          'admin_adjustment',
+        ]),
+        gte(referralCommissions.amountPaise, 1),
+        sql`to_char(${referralCommissions.createdAt} AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM') = ${month}`
+      )
+    );
+
+  let creditsIssued = 0;
+  let totalDistributedPaise = 0;
+
+  for (const row of sourceRows) {
+    const res = await distributeIncomeShareForEarning({
+      sourceTxKey: row.txKey,
+      earnerUserId: row.beneficiaryUserId,
+      earnerName: row.beneficiaryName,
+      amountPaise: row.amountPaise,
+      contestTitle: row.contestTitle || `Monthly Income (${month})`,
+      settings,
+    });
+    creditsIssued += res.creditsIssued;
+    totalDistributedPaise += res.totalDistributedPaise;
+  }
+
+  return {
+    month,
+    processedSourceEntries: sourceRows.length,
+    creditsIssued,
+    totalDistributedInr: Number((totalDistributedPaise / 100).toFixed(2)),
+  };
 }
 
 function mapWithdrawalRow(row: typeof withdrawalRequests.$inferSelect) {

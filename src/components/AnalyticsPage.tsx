@@ -2,14 +2,19 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Award,
   BarChart3,
+  BellRing,
+  Calendar,
   Check,
   Clock,
   Copy,
   Gift,
+  Lock,
   LogOut,
   Receipt,
+  Rocket,
   Target,
   TrendingUp,
+  Trophy,
   Users,
   Wallet,
 } from 'lucide-react';
@@ -31,6 +36,7 @@ import { api } from '../lib/api';
 import { getReferralLevelTitle } from '../lib/referralLevels';
 import type {
   AnalyticsData,
+  Contest,
   PaymentRecord,
   ReferralDashboardData,
   UserProfile,
@@ -38,9 +44,13 @@ import type {
 
 interface AnalyticsPageProps {
   user: UserProfile | null;
+  contests?: Contest[];
   onOpenAuth: () => void;
   onGoPractice: () => void;
   onOpenRewards: () => void;
+  onUnlock100Package?: () => void;
+  onEnterExamHall?: (contestId: string) => void;
+  onViewLeaderboard?: (contestId: string) => void;
   onLogout: () => void;
   lastRealtimeTick: number;
 }
@@ -68,11 +78,30 @@ function pickAvatarForUser(userId: string): string {
   return AVATAR_POOL[hash % AVATAR_POOL.length];
 }
 
+function formatLiveScheduleIST(raw?: string | null): string {
+  if (!raw) return 'Daily · 08:00 PM IST';
+  const parsed = new Date(raw);
+  if (Number.isNaN(parsed.getTime())) return raw;
+  return `${new Intl.DateTimeFormat('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+    timeZone: 'Asia/Kolkata',
+  }).format(parsed)} IST`;
+}
+
 export function AnalyticsPage({
   user,
+  contests = [],
   onOpenAuth,
   onGoPractice,
   onOpenRewards,
+  onUnlock100Package,
+  onEnterExamHall,
+  onViewLeaderboard,
   onLogout,
   lastRealtimeTick,
 }: AnalyticsPageProps) {
@@ -165,12 +194,16 @@ export function AnalyticsPage({
   }
 
   const walletBalanceInr = referral?.walletBalanceInr ?? user.walletBalanceInr ?? 0;
+  const bonusBalanceInr = referral?.bonusBalanceInr ?? user.bonusBalanceInr ?? 0;
+  const checkinDaysCount = referral?.checkinDaysCount ?? user.checkinDaysCount ?? 0;
   const referralIncomeInr = referral?.totalReferralEarnedInr ?? 0;
   const rankRewardInr = referral?.totalRankRewardInr ?? 0;
   const totalEarnedInr = referralIncomeInr + rankRewardInr;
   const activeRankTitle = referral?.currentRankTitle || user.currentRankTitle || 'Member';
-  const myReferralCode = referral?.referralCode || user.referralCode || '';
+  const isReferralUnlocked = Boolean(referral?.referralUnlocked ?? user.referralUnlocked);
+  const myReferralCode = isReferralUnlocked ? (referral?.referralCode || user.referralCode || '') : '';
   const ledgerEntries = referral?.ledger ?? [];
+  const scholarshipStatuses = data?.scholarshipStatuses ?? [];
 
   const trend = data?.trend ?? [];
   const svgW = 640;
@@ -257,7 +290,7 @@ export function AnalyticsPage({
         </div>
 
         {/* Referral Code & Rank Quick Strip */}
-        {myReferralCode && (
+        {myReferralCode ? (
           <div className="ibs-ref-winbox border-[#2d9bff] px-3 py-2 flex flex-wrap items-center justify-between gap-2">
             <div className="min-w-0">
               <p className="text-[10px] sm:text-xs font-semibold text-[#9fc5ff]">
@@ -294,6 +327,193 @@ export function AnalyticsPage({
               </button>
             </div>
           </div>
+        ) : (
+          <div className="ibs-ref-winbox border-[#f59e0b]/70 px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <Lock className="w-4 h-4 text-[#ffd34d] shrink-0" />
+              <div className="min-w-0">
+                <p className="text-[10px] sm:text-xs font-semibold text-[#ffe69a]">
+                  Referral Link Locked · Rank #{data?.summary.globalRank ?? '--'}
+                </p>
+                <p className="text-xs font-bold text-white truncate">
+                  Buy ₹100 Diamond Package to unlock your referral link
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onUnlock100Package ?? onOpenRewards}
+              className="min-h-[40px] px-3.5 py-1.5 rounded-full ibs-ref-join-3 text-xs font-bold whitespace-nowrap cursor-pointer"
+            >
+              Unlock ₹100 Pack →
+            </button>
+          </div>
+        )}
+      </section>
+
+      {/* 1B. Scholarship Selection, Exam Hall Entry & Live Exam Date/Time Schedule */}
+      <section aria-label="Scholarship Selection and Live Exam Schedule" className="ibs-ref-card ibs-ref-card-2 p-3.5 sm:p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <div className="w-8 h-8 rounded-xl bg-[#14532d]/80 border border-[#4ade80]/60 grid place-items-center shrink-0">
+              <Trophy className="w-4 h-4 text-[#ffd34d]" />
+            </div>
+            <div>
+              <h2 className="text-sm sm:text-base font-extrabold text-white leading-tight">
+                Exam Hall Selection &amp; Live Schedule
+              </h2>
+              <p className="text-[10.5px] sm:text-xs text-[#bfdbfe]">
+                Top 10 / Level Winner updates &amp; exact live exam date-time alerts
+              </p>
+            </div>
+          </div>
+          {scholarshipStatuses.some((s) => s.canEnterExam) && (
+            <span className="px-2.5 py-1 rounded-full bg-[#1faa59]/25 border border-[#4ade80] text-[10px] font-extrabold text-[#b9ffd2] uppercase tracking-wide">
+              Exam Hall Unlocked
+            </span>
+          )}
+        </div>
+
+        {scholarshipStatuses.length > 0 ? (
+          <div className="space-y-2.5">
+            {scholarshipStatuses.map((st) => {
+              const isChampionUnlock = st.isWinner && st.canEnterExam;
+              const isFinaleResult = st.isGrandFinalist && st.batchComplete;
+              const isTop10Batch = st.isTop10 && st.level === 1;
+              const nextLvlLabel =
+                st.nextLevelToEnter >= 4
+                  ? 'Level 4 Grand Finale'
+                  : `Level ${st.nextLevelToEnter}`;
+
+              const cardHighlight = isChampionUnlock || isFinaleResult
+                ? 'border-[#4ade80] bg-[#0b4d2a]/70'
+                : st.canEnterExam || (st.batchComplete && isTop10Batch)
+                ? 'border-[#ffd34d]/80 bg-[#1e1b6b]/85'
+                : 'border-[#3d6bff]/60 bg-[#0c1a72]/75';
+
+              return (
+                <div
+                  key={st.contestId}
+                  className={`rounded-2xl border p-3.5 space-y-2.5 ${cardHighlight}`}
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0 space-y-0.5">
+                      <p className="text-xs sm:text-sm font-extrabold text-white truncate">
+                        {st.contestTitle}
+                      </p>
+                      <p className="text-[11px] font-mono text-[#bfdbfe] tabular-nums">
+                        {st.rank !== null
+                          ? `Level ${st.level} · Batch #${st.batchNumber} (${st.filledCount}/${st.batchSize}) · Rank #${st.rank} · Score ${st.score ?? 0}/${st.maxScore ?? 20}`
+                          : st.paymentStatus === 'pending_approval'
+                          ? 'UTR Submitted · Waiting for Admin Verification'
+                          : 'Paid Ticket Approved · Ready to Enter Exam Hall'}
+                      </p>
+                    </div>
+
+                    <span
+                      className={`shrink-0 px-2.5 py-1 rounded-full text-[10.5px] font-extrabold border tabular-nums ${
+                        isChampionUnlock
+                          ? 'bg-[#1faa59] border-[#5dffa0] text-white'
+                          : isFinaleResult
+                          ? 'bg-[#ffd34d] border-[#fff3b0] text-[#241300]'
+                          : st.batchComplete && isTop10Batch
+                          ? 'bg-[#2563eb] border-[#93c5fd] text-white'
+                          : st.canEnterExam
+                          ? 'bg-[#14532d] border-[#4ade80] text-[#b9ffd2]'
+                          : 'bg-white/10 border-white/25 text-[#dbeafe]'
+                      }`}
+                    >
+                      {isChampionUnlock
+                        ? `🏆 Winner · ${nextLvlLabel} Unlocked`
+                        : isFinaleResult
+                        ? `🏆 Rank #${st.rank} · Prize ₹${st.scholarshipAwardInr.toLocaleString('en-IN')}`
+                        : st.batchComplete && isTop10Batch
+                        ? `★ Top 10 Selected (Rank #${st.rank})`
+                        : st.canEnterExam
+                        ? `✔ Exam Ready (L${st.nextLevelToEnter})`
+                        : st.paymentStatus === 'pending_approval'
+                        ? '⏳ Pending Approval'
+                        : isTop10Batch
+                        ? `★ In Top 10 (#${st.rank})`
+                        : `Rank #${st.rank ?? '--'}`}
+                    </span>
+                  </div>
+
+                  {/* Live Exam Date, Time & Admin Schedule Message */}
+                  <div className="rounded-xl bg-[#050b38]/80 border border-[#5a9bff]/45 px-3 py-2 space-y-1">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] sm:text-xs font-bold text-[#ffd34d]">
+                      <span className="inline-flex items-center gap-1.5">
+                        <Calendar className="w-3.5 h-3.5 text-[#7dd3fc] shrink-0" />
+                        Live Exam: {formatLiveScheduleIST(st.liveExamAt)}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-[#dbeafe] leading-snug flex items-start gap-1.5">
+                      <BellRing className="w-3.5 h-3.5 text-[#4ade80] shrink-0 mt-0.5" />
+                      <span>{st.liveExamNotice}</span>
+                    </p>
+                  </div>
+
+                  {/* Direct Exam Hall Entry & Leaderboard Buttons */}
+                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                    {st.canEnterExam && onEnterExamHall && (
+                      <button
+                        type="button"
+                        onClick={() => onEnterExamHall(st.contestId)}
+                        className="stage-btn-gold flex-1 min-w-[180px] min-h-[42px] px-4 py-2 text-xs sm:text-sm font-black inline-flex items-center justify-center gap-1.5"
+                      >
+                        <Rocket className="w-4 h-4 shrink-0" />
+                        <span>
+                          {st.isWinner
+                            ? `Enter ${nextLvlLabel} Exam Hall →`
+                            : 'Enter Exam Hall Now →'}
+                        </span>
+                      </button>
+                    )}
+                    {onViewLeaderboard && (
+                      <button
+                        type="button"
+                        onClick={() => onViewLeaderboard(st.contestId)}
+                        className="stage-btn min-h-[42px] px-3.5 py-2 text-xs font-bold inline-flex items-center justify-center gap-1.5"
+                      >
+                        <Trophy className="w-3.5 h-3.5 text-[#ffd34d] shrink-0" />
+                        <span>Leaderboard</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="space-y-2">
+            <p className="text-xs text-[#dbeafe]">
+              Join any ₹30, ₹50, or ₹100 package. Top 10 &amp; Next-Level Exam Hall updates will appear here automatically.
+            </p>
+            {contests.length > 0 && (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                {[...contests]
+                  .sort((a, b) => a.entryFeeInr - b.entryFeeInr)
+                  .slice(0, 3)
+                  .map((c) => (
+                    <div
+                      key={c._id}
+                      className="rounded-xl bg-[#050b38]/80 border border-[#5a9bff]/40 p-2.5 space-y-1"
+                    >
+                      <p className="text-xs font-extrabold text-white truncate">
+                        ₹{c.entryFeeInr} Contest
+                      </p>
+                      <p className="text-[10.5px] font-bold text-[#ffd34d] flex items-center gap-1">
+                        <Calendar className="w-3 h-3 text-[#7dd3fc] shrink-0" />
+                        <span className="truncate">{formatLiveScheduleIST(c.liveExamAt || c.startsAt)}</span>
+                      </p>
+                      <p className="text-[10px] text-[#bfdbfe] line-clamp-2">
+                        {c.liveExamNotice || 'Next Level Live Exam daily at 8:00 PM IST.'}
+                      </p>
+                    </div>
+                  ))}
+              </div>
+            )}
+          </div>
         )}
       </section>
 
@@ -310,10 +530,13 @@ export function AnalyticsPage({
             />
             <div className="min-w-0">
               <p className="text-[11px] sm:text-xs font-semibold text-[#ffe69a]">
-                Total Wallet Balance
+                Withdrawable Wallet Balance
               </p>
               <p className="text-2xl sm:text-3xl font-extrabold text-[#ffd34d] tabular-nums leading-tight">
                 ₹{walletBalanceInr.toLocaleString('en-IN')}
+              </p>
+              <p className="text-[10.5px] sm:text-xs font-semibold text-[#86efac] tabular-nums mt-0.5">
+                Check-in Bonus Coins: ₹{bonusBalanceInr.toLocaleString('en-IN')} ({checkinDaysCount}/50d · Contest Entry Only · Non-Withdrawable)
               </p>
             </div>
           </div>
@@ -332,7 +555,16 @@ export function AnalyticsPage({
           </div>
         </div>
 
-        <div className="grid grid-cols-3 gap-1.5 sm:gap-3">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 sm:gap-3">
+          <div className="ibs-ref-winbox border-[#22c55e]/80 p-2 sm:p-3 text-center">
+            <p className="text-[10px] sm:text-xs font-semibold text-[#86efac]">
+              Bonus Coins (Entry)
+            </p>
+            <p className="text-sm sm:text-lg font-extrabold text-[#4ade80] tabular-nums mt-0.5">
+              ₹{bonusBalanceInr.toLocaleString('en-IN')}
+            </p>
+          </div>
+
           <div className="ibs-ref-winbox border-[#f59e0b]/80 p-2 sm:p-3 text-center">
             <p className="text-[10px] sm:text-xs font-semibold text-[#ffd88a]">
               Referral Income
@@ -514,7 +746,11 @@ export function AnalyticsPage({
             <div className="divide-y divide-[#6e96ff]/35">
               {ledgerEntries.map((item) => {
                 const label =
-                  item.entryType === 'referral_commission'
+                  item.entryType === 'sponsor_income'
+                    ? `Sponsor Income (${item.percent}%)`
+                    : item.entryType === 'income_override'
+                    ? `Team Income Share L${item.level} (${item.percent}%)`
+                    : item.entryType === 'referral_commission'
                     ? `${getReferralLevelTitle(item.level)} (${item.percent}%)`
                     : item.entryType === 'rank_reward'
                     ? `Rank Reward · ${item.rankTitle || 'Milestone'}`
@@ -522,6 +758,12 @@ export function AnalyticsPage({
                     ? 'Wallet Withdrawal Request'
                     : item.entryType === 'withdrawal_refund'
                     ? 'Withdrawal Refund'
+                    : item.entryType === 'checkin_bonus'
+                    ? `Daily Check-In Bonus (${item.contestTitle || 'Entry Only'})`
+                    : item.entryType === 'contest_entry_bonus'
+                    ? `Bonus Coins Used (${item.contestTitle || 'Contest Entry'})`
+                    : item.entryType === 'contest_bonus_refund'
+                    ? `Bonus Coins Refunded (${item.contestTitle || 'Contest'})`
                     : 'Wallet Bonus';
                 return (
                   <div

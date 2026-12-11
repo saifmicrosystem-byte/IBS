@@ -2147,6 +2147,94 @@
   }
 }
 
+/* ===== Daily Check-In Coin-to-Wallet GPU-Composited Animations ===== */
+@keyframes ibs-coin-arc {
+  0% {
+    opacity: 0;
+    transform: translate3d(-90px, 64px, 0) scale(0.55) rotate(-25deg);
+  }
+  20% {
+    opacity: 1;
+    transform: translate3d(-55px, 12px, 0) scale(1.22) rotate(110deg);
+  }
+  72% {
+    opacity: 1;
+    transform: translate3d(-8px, -14px, 0) scale(1.06) rotate(280deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0) scale(0.35) rotate(360deg);
+  }
+}
 
+@keyframes ibs-coin-float-up {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0) scale(0.85);
+  }
+  22% {
+    opacity: 1;
+    transform: translate3d(0, -4px, 0) scale(1.04);
+  }
+  80% {
+    opacity: 1;
+    transform: translate3d(0, -16px, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, -24px, 0) scale(0.95);
+  }
+}
 
+@keyframes ibs-wallet-pop {
+  0% {
+    transform: scale(1);
+  }
+  35% {
+    transform: scale(1.1);
+  }
+  70% {
+    transform: scale(0.97);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
 
+@keyframes ibs-coin-idle-spin {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(0, -2px, 0) scale(1.06);
+  }
+}
+
+.ibs-coin-fly {
+  animation: ibs-coin-arc 0.95s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.ibs-coin-float {
+  animation: ibs-coin-float-up 1.5s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.ibs-wallet-pop {
+  animation: ibs-wallet-pop 0.58s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+.ibs-coin-idle {
+  animation: ibs-coin-idle-spin 2.2s ease-in-out infinite;
+  will-change: transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ibs-coin-fly,
+  .ibs-coin-float,
+  .ibs-wallet-pop,
+  .ibs-coin-idle {
+    animation: none !important;
+  }
+}

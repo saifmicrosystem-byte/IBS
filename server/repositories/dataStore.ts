@@ -8,6 +8,7 @@ import {
   payments,
   paymentSettings,
   questions,
+  referralCommissions,
   users,
 } from '../../src/db/schema.ts';
 import type {
@@ -78,6 +79,9 @@ function mapUser(row: typeof users.$inferSelect): IUser {
     streakDays: row.streakDays,
     referralCode: row.referralCode || undefined,
     walletBalancePaise: row.walletBalancePaise ?? 0,
+    bonusBalancePaise: row.bonusBalancePaise ?? 0,
+    checkinDaysCount: row.checkinDaysCount ?? 0,
+    lastCheckinDateIst: row.lastCheckinDateIst || '',
     currentRankTitle: row.currentRankTitle || 'Member',
     createdAt: row.createdAt instanceof Date ? row.createdAt.toISOString() : String(row.createdAt),
   };
@@ -120,6 +124,10 @@ function mapContest(row: typeof contests.$inferSelect): IContest {
     enrolledCount: row.enrolledCount,
     startsAt: row.startsAt,
     endsAt: row.endsAt,
+    liveExamAt: row.liveExamAt || null,
+    liveExamNotice:
+      row.liveExamNotice ||
+      'Next Level Live Exam runs daily at 8:00 PM IST. Join Exam Hall 10 minutes before start time.',
     status: (row.status as ContestStatus) || 'live',
     prizeBreakdown: Array.isArray(row.prizeBreakdown) ? row.prizeBreakdown : [],
     createdAt: row.createdAt instanceof Date ? row.createdAt.toISOString() : String(row.createdAt),
@@ -172,6 +180,7 @@ function mapPayment(row: typeof payments.$inferSelect): IPayment {
     approvedBy: row.approvedBy || undefined,
     reviewNote: row.reviewNote || undefined,
     amountInr: row.amountInr,
+    bonusUsedPaise: row.bonusUsedPaise ?? 0,
     currency: 'INR',
     method: row.method,
     gateway:
@@ -179,6 +188,10 @@ function mapPayment(row: typeof payments.$inferSelect): IPayment {
         ? 'razorpay'
         : row.gateway === 'manual_upi'
         ? 'manual_upi'
+        : row.gateway === 'free_test'
+        ? 'free_test'
+        : row.gateway === 'wallet_bonus'
+        ? 'wallet_bonus'
         : 'sandbox_hmac',
     status: (row.status as PaymentStatus) || 'created',
     createdAt: row.createdAt instanceof Date ? row.createdAt.toISOString() : String(row.createdAt),
@@ -474,6 +487,10 @@ export const db = {
             enrolledCount: data.enrolledCount,
             startsAt: data.startsAt,
             endsAt: data.endsAt,
+            liveExamAt: data.liveExamAt || null,
+            liveExamNotice:
+              data.liveExamNotice ||
+              'Next Level Live Exam runs daily at 8:00 PM IST. Join Exam Hall 10 minutes before start time.',
             status: data.status,
             prizeBreakdown: data.prizeBreakdown,
           })
@@ -750,6 +767,7 @@ export const db = {
             approvedBy: data.approvedBy || null,
             reviewNote: data.reviewNote || null,
             amountInr: data.amountInr,
+            bonusUsedPaise: data.bonusUsedPaise ?? 0,
             currency: data.currency,
             method: data.method,
             gateway: data.gateway,
@@ -857,10 +875,11 @@ export const db = {
         const submittedLevel1Count = submittedAttempts.filter((a) => (a.level ?? 1) === 1).length;
         const inProgressAttempt = mappedAttempts.find((a) => a.status === 'in_progress') ?? null;
 
-        const maxSubmittedLevel = submittedAttempts.reduce((m, a) => Math.max(m, a.level ?? 1), 1);
+        const maxSubmittedLevel = Math.min(3, submittedAttempts.reduce((m, a) => Math.max(m, a.level ?? 1), 1));
         let hasNextLevelUnlock = false;
         let nextLevelToUnlock = 1;
         for (let lvl = maxSubmittedLevel; lvl >= 1; lvl--) {
+          if (lvl >= 4) continue;
           const earnedNext = submittedAttempts.filter(
             (a) => (a.level ?? 1) === lvl && Boolean(a.qualifiedNextLevel)
           ).length;
@@ -1009,21 +1028,63 @@ export const db = {
       try {
         const numId = parseSerialId(id);
         if (numId === null) return null;
-        const updated = await pgDb
-          .update(payments)
-          .set({
-            status: 'rejected',
-            approvedBy: adminEmail,
-            reviewNote: reviewNote?.trim() || 'UTR not matched in UPI statement. Please verify and resubmit.',
-          })
-          .where(
-            and(
-              eq(payments.id, numId),
-              inArray(payments.status, ['pending_approval', 'created'])
+        const rejectedRow = await pgDb.transaction(async (tx) => {
+          const updated = await tx
+            .update(payments)
+            .set({
+              status: 'rejected',
+              approvedBy: adminEmail,
+              reviewNote: reviewNote?.trim() || 'UTR not matched in UPI statement. Please verify and resubmit.',
+            })
+            .where(
+              and(
+                eq(payments.id, numId),
+                inArray(payments.status, ['pending_approval', 'created'])
+              )
             )
-          )
-          .returning();
-        return updated[0] ? mapPayment(updated[0]) : null;
+            .returning();
+
+          const row = updated[0];
+          if (!row) return null;
+
+          if ((row.bonusUsedPaise ?? 0) > 0) {
+            const numericUid = Number(row.userId);
+            if (Number.isInteger(numericUid) && numericUid > 0) {
+              const [refundRow] = await tx
+                .insert(referralCommissions)
+                .values({
+                  txKey: `utr_bonus_ref_${row.id}`,
+                  beneficiaryUserId: numericUid,
+                  beneficiaryName: row.userName,
+                  sourceUserId: numericUid,
+                  sourceUserName: 'IBS Admin',
+                  contestId: row.contestId,
+                  contestTitle: row.contestTitle,
+                  paymentOrderId: row.orderId,
+                  entryType: 'contest_bonus_refund',
+                  level: 0,
+                  percentBps: 0,
+                  baseAmountPaise: row.bonusUsedPaise,
+                  amountPaise: row.bonusUsedPaise,
+                  note: `Refunded ₹${(row.bonusUsedPaise / 100).toFixed(0)} Check-in Bonus Coins after UTR rejection`,
+                })
+                .onConflictDoNothing({ target: referralCommissions.txKey })
+                .returning({ id: referralCommissions.id });
+
+              if (refundRow) {
+                await tx
+                  .update(users)
+                  .set({
+                    bonusBalancePaise: sql`${users.bonusBalancePaise} + ${row.bonusUsedPaise}`,
+                  })
+                  .where(eq(users.id, numericUid));
+              }
+            }
+          }
+
+          return row;
+        });
+        return rejectedRow ? mapPayment(rejectedRow) : null;
       } catch (err) {
         throw wrapDbError('payments.rejectPending', err);
       }

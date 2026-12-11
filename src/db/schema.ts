@@ -43,6 +43,9 @@ export const users = pgTable('users', {
   referralCode: text('referral_code'),
   referredByUserId: integer('referred_by_user_id'),
   walletBalancePaise: integer('wallet_balance_paise').notNull().default(0),
+  bonusBalancePaise: integer('bonus_balance_paise').notNull().default(0),
+  checkinDaysCount: integer('checkin_days_count').notNull().default(0),
+  lastCheckinDateIst: text('last_checkin_date_ist').notNull().default(''),
   totalReferralEarnedPaise: integer('total_referral_earned_paise').notNull().default(0),
   totalRankRewardPaise: integer('total_rank_reward_paise').notNull().default(0),
   directReferralsCount: integer('direct_referrals_count').notNull().default(0),
@@ -84,6 +87,10 @@ export const contests = pgTable('contests', {
   enrolledCount: integer('enrolled_count').notNull().default(0),
   startsAt: text('starts_at').notNull(),
   endsAt: text('ends_at').notNull(),
+  liveExamAt: text('live_exam_at'),
+  liveExamNotice: text('live_exam_notice')
+    .notNull()
+    .default('Next Level Live Exam runs daily at 8:00 PM IST. Join Exam Hall 10 minutes before start time.'),
   status: text('status').notNull().default('live'),
   prizeBreakdown: jsonb('prize_breakdown').$type<PrizeTierRecord[]>().notNull().default([]),
   createdAt: timestamp('created_at').defaultNow().notNull(),
@@ -132,6 +139,7 @@ export const payments = pgTable('payments', {
   approvedBy: text('approved_by'),
   reviewNote: text('review_note'),
   amountInr: integer('amount_inr').notNull(),
+  bonusUsedPaise: integer('bonus_used_paise').notNull().default(0),
   currency: text('currency').notNull().default('INR'),
   method: text('method').notNull().default('UPI / QR (UTR)'),
   gateway: text('gateway').notNull().default('manual_upi'),
@@ -175,8 +183,13 @@ export const ttsCache = pgTable('tts_cache', {
 export const referralSettings = pgTable('referral_settings', {
   id: serial('id').primaryKey(),
   enabled: boolean('enabled').notNull().default(true),
-  maxLevels: integer('max_levels').notNull().default(5),
+  maxLevels: integer('max_levels').notNull().default(3),
   levelPercents: jsonb('level_percents').$type<number[]>().notNull(),
+  sponsorEnabled: boolean('sponsor_enabled').notNull().default(true),
+  sponsorPercentBps: integer('sponsor_percent_bps').notNull().default(500),
+  incomeShareEnabled: boolean('income_share_enabled').notNull().default(true),
+  incomeShareMaxLevels: integer('income_share_max_levels').notNull().default(3),
+  incomeSharePercents: jsonb('income_share_percents').$type<number[]>().notNull().default([6, 6, 6]),
   rankRewardsEnabled: boolean('rank_rewards_enabled').notNull().default(true),
   rankTiers: jsonb('rank_tiers').$type<RankRewardTierRecord[]>().notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
@@ -220,6 +233,16 @@ export const withdrawalRequests = pgTable('withdrawal_requests', {
   reviewedBy: text('reviewed_by').notNull().default(''),
   createdAt: timestamp('created_at').defaultNow().notNull(),
   reviewedAt: timestamp('reviewed_at'),
+});
+
+export const dailyCheckins = pgTable('daily_checkins', {
+  id: serial('id').primaryKey(),
+  userId: integer('user_id').notNull(),
+  dayNumber: integer('day_number').notNull(),
+  dateIst: text('date_ist').notNull(),
+  rewardPaise: integer('reward_paise').notNull().default(100),
+  txKey: text('tx_key').notNull().unique(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
 export const usersRelations = relations(users, ({ many }) => ({

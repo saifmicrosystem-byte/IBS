@@ -98,6 +98,14 @@ export default function App() {
     return disconnect;
   }, [refreshCatalog]);
 
+  useEffect(() => {
+    if (realtimeTick === 0 || !user?.id) return;
+    void api.auth
+      .me()
+      .then((res) => setUser(res.user))
+      .catch(() => undefined);
+  }, [realtimeTick, user?.id]);
+
   const handleStageModeChange = useCallback((active: boolean, tier?: StageTierTheme) => {
     setStageActive(active);
     setStageTier(tier);
@@ -147,6 +155,16 @@ export default function App() {
       setView('exam');
     } else {
       setView('payment');
+    }
+  }
+
+  async function handleOpen100PackagePayment() {
+    const pool = contests.length > 0 ? contests : await refreshCatalog();
+    const pkg100 =
+      pool.find((c) => c.entryFeeInr >= 100) ??
+      pool[pool.length - 1];
+    if (pkg100) {
+      await handleSelectContestDirect(pkg100);
     }
   }
 
@@ -200,6 +218,7 @@ export default function App() {
             user={user}
             lang={lang}
             selectedState={selectedState}
+            lastRealtimeTick={realtimeTick}
             onChangeLang={setLang}
             onChangeState={setSelectedState}
             onNavigate={setView}
@@ -208,6 +227,9 @@ export default function App() {
             onOpenCameraCheck={() => setCameraModalOpen(true)}
             onAuthenticated={(authenticatedUser) => {
               setUser(authenticatedUser);
+            }}
+            onRefreshProfile={() => {
+              void refreshProfile();
             }}
           />
         )}
@@ -322,6 +344,7 @@ export default function App() {
             onProfileUpdated={() => {
               void refreshProfile();
             }}
+            onUnlock100Package={() => void handleOpen100PackagePayment()}
             lastRealtimeTick={realtimeTick}
           />
         )}
@@ -329,9 +352,20 @@ export default function App() {
         {view === 'analytics' && (
           <AnalyticsPage
             user={user}
+            contests={contests}
             onOpenAuth={() => setAuthModalOpen(true)}
             onGoPractice={() => setView('practice')}
             onOpenRewards={() => setView('rewards')}
+            onUnlock100Package={() => void handleOpen100PackagePayment()}
+            onEnterExamHall={(contestId) => {
+              setSelectedContestId(contestId);
+              void refreshCatalog();
+              setView('exam');
+            }}
+            onViewLeaderboard={(contestId) => {
+              setLeaderboardContestId(contestId);
+              setView('leaderboard');
+            }}
             onLogout={handleLogout}
             lastRealtimeTick={realtimeTick}
           />

@@ -17,6 +17,9 @@ export interface IUser {
   streakDays: number;
   referralCode?: string;
   walletBalancePaise?: number;
+  bonusBalancePaise?: number;
+  checkinDaysCount?: number;
+  lastCheckinDateIst?: string;
   currentRankTitle?: string;
   createdAt: string;
 }
@@ -61,6 +64,8 @@ export interface IContest {
   enrolledCount: number;
   startsAt: string;
   endsAt: string;
+  liveExamAt?: string | null;
+  liveExamNotice?: string;
   status: ContestStatus;
   prizeBreakdown: IPrizeTier[];
   createdAt: string;
@@ -120,9 +125,10 @@ export interface IPayment {
   approvedBy?: string;
   reviewNote?: string;
   amountInr: number;
+  bonusUsedPaise?: number;
   currency: 'INR';
   method: string;
-  gateway: 'razorpay' | 'sandbox_hmac' | 'manual_upi' | 'free_test';
+  gateway: 'razorpay' | 'sandbox_hmac' | 'manual_upi' | 'free_test' | 'wallet_bonus';
   status: PaymentStatus;
   createdAt: string;
   paidAt?: string;

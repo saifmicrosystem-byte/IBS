@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Check, ChevronDown, Copy, Gift, Share2, X } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { Check, ChevronDown, Coins, Copy, Gift, Lock, Share2, Wallet, X } from 'lucide-react';
 import { api } from '../lib/api';
 import refGlobeImg from '../assets/images/ref_globe.png';
 import refFlagHiImg from '../assets/images/ref_flag_hi.png';
@@ -27,7 +27,7 @@ import {
   type LangCode,
 } from '../lib/i18n';
 import { getReferralLevelTitle } from '../lib/referralLevels';
-import type { AppView, Contest, PlatformStats, UserProfile } from '../types';
+import type { AppView, Contest, DailyCheckinStatus, PlatformStats, UserProfile } from '../types';
 
 interface OverviewPageProps {
   stats: PlatformStats | null;
@@ -35,6 +35,7 @@ interface OverviewPageProps {
   user: UserProfile | null;
   lang: LangCode;
   selectedState: string;
+  lastRealtimeTick?: number;
   onChangeLang: (lang: LangCode) => void;
   onChangeState: (state: string) => void;
   onNavigate: (view: AppView) => void;
@@ -42,6 +43,7 @@ interface OverviewPageProps {
   onOpenAuth: () => void;
   onOpenCameraCheck: () => void;
   onAuthenticated: (user: UserProfile) => void;
+  onRefreshProfile?: () => void;
 }
 
 const FEATURED_LANGS: Array<{ code: LangCode; label: string; flag: string }> = [
@@ -57,57 +59,150 @@ export function OverviewPage({
   user,
   lang,
   selectedState,
+  lastRealtimeTick = 0,
   onChangeLang,
   onChangeState,
   onNavigate,
   onSelectContest,
   onOpenAuth,
   onOpenCameraCheck,
+  onAuthenticated,
+  onRefreshProfile,
 }: OverviewPageProps) {
   const t = STAGE_I18N[lang];
   const [moreLangOpen, setMoreLangOpen] = useState(false);
   const [levelPercents, setLevelPercents] = useState<number[]>([5, 7, 10]);
+  const [sponsorEnabled, setSponsorEnabled] = useState(true);
+  const [sponsorPercent, setSponsorPercent] = useState(5);
+  const [incomeShareEnabled, setIncomeShareEnabled] = useState(true);
+  const [incomeSharePercents, setIncomeSharePercents] = useState<number[]>([6, 6, 6]);
   const [referralModalOpen, setReferralModalOpen] = useState(false);
   const [pendingReferralAfterAuth, setPendingReferralAfterAuth] = useState(false);
   const [resolvedReferralCode, setResolvedReferralCode] = useState('');
+  const [resolvedReferralUnlocked, setResolvedReferralUnlocked] = useState<boolean | null>(null);
   const [loadingReferral, setLoadingReferral] = useState(false);
   const [copiedField, setCopiedField] = useState<'code' | 'link' | null>(null);
+
+  const [checkinStatus, setCheckinStatus] = useState<DailyCheckinStatus | null>(null);
+  const [checkinClaiming, setCheckinClaiming] = useState(false);
+  const [checkinError, setCheckinError] = useState('');
+  const [pendingCheckinAfterAuth, setPendingCheckinAfterAuth] = useState(false);
+  const [coinAnimNonce, setCoinAnimNonce] = useState(0);
+  const [showCoinBurst, setShowCoinBurst] = useState(false);
+  const [walletPopActive, setWalletPopActive] = useState(false);
 
   useEffect(() => {
     let active = true;
     void api.referrals
       .program()
       .then((prog) => {
-        if (active && Array.isArray(prog.levelPercents) && prog.levelPercents.length >= 3) {
+        if (!active) return;
+        if (Array.isArray(prog.levelPercents) && prog.levelPercents.length >= 1) {
           setLevelPercents(prog.levelPercents);
+        }
+        if (typeof prog.sponsorEnabled === 'boolean') {
+          setSponsorEnabled(prog.sponsorEnabled);
+        }
+        if (typeof prog.sponsorPercent === 'number') {
+          setSponsorPercent(prog.sponsorPercent);
+        }
+        if (typeof prog.incomeShareEnabled === 'boolean') {
+          setIncomeShareEnabled(prog.incomeShareEnabled);
+        }
+        if (Array.isArray(prog.incomeSharePercents) && prog.incomeSharePercents.length > 0) {
+          setIncomeSharePercents(prog.incomeSharePercents.slice(0, prog.incomeShareMaxLevels || prog.incomeSharePercents.length));
         }
       })
       .catch(() => undefined);
     return () => {
       active = false;
     };
+  }, [lastRealtimeTick]);
+
+  useEffect(() => {
+    if (!user) {
+      setResolvedReferralCode('');
+      setResolvedReferralUnlocked(null);
+      return;
+    }
+    setResolvedReferralUnlocked(Boolean(user.referralUnlocked));
+    setResolvedReferralCode(user.referralUnlocked && user.referralCode ? user.referralCode : '');
+    let active = true;
+    void api.referrals
+      .me()
+      .then((dash) => {
+        if (!active) return;
+        setResolvedReferralUnlocked(Boolean(dash.referralUnlocked));
+        setResolvedReferralCode(dash.referralUnlocked && dash.referralCode ? dash.referralCode : '');
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [user, lastRealtimeTick]);
+
+  const loadCheckinStatus = useCallback(async () => {
+    try {
+      const status = await api.referrals.checkinStatus();
+      setCheckinStatus(status);
+    } catch {
+      // ignore transient error
+    }
   }, []);
 
   useEffect(() => {
-    if (user?.referralCode) {
-      setResolvedReferralCode(user.referralCode);
-    } else if (!user) {
-      setResolvedReferralCode('');
+    void loadCheckinStatus();
+  }, [loadCheckinStatus, user?.id, lastRealtimeTick]);
+
+  const handleClaimDailyCheckin = useCallback(async () => {
+    if (!user) {
+      setPendingCheckinAfterAuth(true);
+      onOpenAuth();
+      return;
     }
-  }, [user]);
+    if (checkinClaiming) return;
+    setCheckinError('');
+    setCheckinClaiming(true);
+    try {
+      const res = await api.referrals.claimCheckin();
+      setCheckinStatus(res.status);
+      setCoinAnimNonce((n) => n + 1);
+      setShowCoinBurst(true);
+      setWalletPopActive(true);
+      window.setTimeout(() => setWalletPopActive(false), 650);
+      window.setTimeout(() => setShowCoinBurst(false), 1600);
+      onAuthenticated({
+        ...user,
+        bonusBalanceInr: res.status.bonusBalanceInr,
+        checkinDaysCount: res.status.completedDays,
+      });
+      onRefreshProfile?.();
+    } catch (err) {
+      setCheckinError(err instanceof Error ? err.message : 'Unable to claim daily check-in reward');
+    } finally {
+      setCheckinClaiming(false);
+    }
+  }, [user, checkinClaiming, onOpenAuth, onAuthenticated, onRefreshProfile]);
+
+  useEffect(() => {
+    if (!user || !pendingCheckinAfterAuth) return;
+    setPendingCheckinAfterAuth(false);
+    void handleClaimDailyCheckin();
+  }, [user, pendingCheckinAfterAuth, handleClaimDailyCheckin]);
 
   useEffect(() => {
     if (!user || !pendingReferralAfterAuth) return;
     setPendingReferralAfterAuth(false);
     setReferralModalOpen(true);
-    if (!user.referralCode) {
-      setLoadingReferral(true);
-      void api.referrals
-        .me()
-        .then((dash) => setResolvedReferralCode(dash.referralCode))
-        .catch(() => undefined)
-        .finally(() => setLoadingReferral(false));
-    }
+    setLoadingReferral(true);
+    void api.referrals
+      .me()
+      .then((dash) => {
+        setResolvedReferralUnlocked(Boolean(dash.referralUnlocked));
+        setResolvedReferralCode(dash.referralUnlocked && dash.referralCode ? dash.referralCode : '');
+      })
+      .catch(() => undefined)
+      .finally(() => setLoadingReferral(false));
   }, [user, pendingReferralAfterAuth]);
 
   function handleReferBadgeClick() {
@@ -117,19 +212,21 @@ export function OverviewPage({
       return;
     }
     setReferralModalOpen(true);
-    if (!resolvedReferralCode && !user.referralCode) {
-      setLoadingReferral(true);
-      void api.referrals
-        .me()
-        .then((dash) => setResolvedReferralCode(dash.referralCode))
-        .catch(() => undefined)
-        .finally(() => setLoadingReferral(false));
-    }
+    setLoadingReferral(true);
+    void api.referrals
+      .me()
+      .then((dash) => {
+        setResolvedReferralUnlocked(Boolean(dash.referralUnlocked));
+        setResolvedReferralCode(dash.referralUnlocked && dash.referralCode ? dash.referralCode : '');
+      })
+      .catch(() => undefined)
+      .finally(() => setLoadingReferral(false));
   }
 
-  const activeReferralCode = resolvedReferralCode || user?.referralCode || '';
+  const isReferralUnlocked = Boolean(resolvedReferralUnlocked ?? user?.referralUnlocked);
+  const activeReferralCode = isReferralUnlocked ? (resolvedReferralCode || user?.referralCode || '') : '';
   const referralInviteUrl =
-    typeof window !== 'undefined' && activeReferralCode
+    typeof window !== 'undefined' && isReferralUnlocked && activeReferralCode
       ? `${window.location.origin}/?ref=${encodeURIComponent(activeReferralCode)}`
       : '';
 
@@ -162,11 +259,13 @@ export function OverviewPage({
     await handleCopyReferral(shareText, 'link');
   }
 
+  const activeSponsorPct = sponsorEnabled ? sponsorPercent : 0;
   const tier1Pct = levelPercents[0] ?? 5;
   const tier2Pct = levelPercents[1] ?? 7;
   const tier3Pct = levelPercents[2] ?? 10;
-  const maxTierPct = Math.max(10, tier1Pct, tier2Pct, tier3Pct);
-  const total3TierPct = Number((tier1Pct + tier2Pct + tier3Pct).toFixed(2));
+  const maxTierPct = Math.max(10, activeSponsorPct, tier1Pct, tier2Pct, tier3Pct);
+  const total3TierPct = Number((activeSponsorPct + tier1Pct + tier2Pct + tier3Pct).toFixed(2));
+  const incomeShareSummary = incomeSharePercents.join('% · ');
 
   const sortedContests = [...contests]
     .sort((a, b) => a.entryFeeInr - b.entryFeeInr)
@@ -176,7 +275,7 @@ export function OverviewPage({
     {
       _id: 'preview-30',
       title: 'IBS Silver Scholarship — ₹30 Package',
-      subtitle: '5 Questions · Top 10 / 100 Advance',
+      subtitle: '5 Questions · L1 (100→10→1) · L2–3 (10→1) · L4 Prizes',
       subject: 'All Subjects',
       entryFeeInr: 30,
       prizePoolInr: 300000,
@@ -197,7 +296,7 @@ export function OverviewPage({
     {
       _id: 'preview-50',
       title: 'IBS Gold Scholarship — ₹50 Package',
-      subtitle: '5 Questions · Top 10 / 100 Advance',
+      subtitle: '5 Questions · L1 (100→10→1) · L2–3 (10→1) · L4 Prizes',
       subject: 'All Subjects',
       entryFeeInr: 50,
       prizePoolInr: 500000,
@@ -218,7 +317,7 @@ export function OverviewPage({
     {
       _id: 'preview-100',
       title: 'IBS Diamond Scholarship — ₹100 Package',
-      subtitle: '5 Questions · Top 10 / 100 Advance',
+      subtitle: '5 Questions · L1 (100→10→1) · L2–3 (10→1) · L4 Prizes',
       subject: 'All Subjects',
       entryFeeInr: 100,
       prizePoolInr: 1000000,
@@ -239,6 +338,9 @@ export function OverviewPage({
   ];
 
   const displayContests = sortedContests.length > 0 ? sortedContests : fallbackPackages;
+  const diamondContest =
+    displayContests.find((c) => c.entryFeeInr >= 100) ?? displayContests[displayContests.length - 1];
+  const isDiamondPending = diamondContest?.paymentStatus === 'pending_approval';
 
   const totalPoolFormatted = stats
     ? stats.totalPrizePool >= 10000000
@@ -426,6 +528,147 @@ export function OverviewPage({
         ))}
       </section>
 
+      {/* 3B. Slim Daily Check-In Bar (Days 1–7 -> up to 50 Days, Direct Tap on Day Tile) */}
+      {(() => {
+        const defaultSlots = Array.from({ length: 7 }, (_, i) => ({
+          day: i + 1,
+          rewardInr: 1,
+          status: (i === 0 ? 'claimable' : 'locked') as 'claimed' | 'claimable' | 'upcoming' | 'locked',
+        }));
+        const completedDays = checkinStatus?.completedDays ?? user?.checkinDaysCount ?? 0;
+        const maxDays = checkinStatus?.maxDays ?? 50;
+        const bonusBalanceInr = checkinStatus?.bonusBalanceInr ?? user?.bonusBalanceInr ?? 0;
+        const canClaimToday = !user ? true : Boolean(checkinStatus?.canClaimToday ?? true);
+        const slots = checkinStatus?.slots?.length ? checkinStatus.slots : defaultSlots;
+        const progressPct = Math.min(100, Math.round((completedDays / maxDays) * 100));
+
+        return (
+          <section
+            aria-label="Daily Check-In Rewards"
+            className="ibs-ref-card ibs-ref-card-1 relative overflow-hidden px-2.5 py-2 sm:px-3.5 sm:py-2.5 space-y-2"
+          >
+            {/* Compact Single-Line Header + Animated Bonus Wallet */}
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-gradient-to-br from-[#ffe27a] to-[#d97706] border border-[#fff3b0] text-[#2a1800] flex items-center justify-center shadow-[0_0_10px_rgba(245,197,66,0.6)] shrink-0">
+                  <Coins className="w-4 h-4" />
+                </div>
+                <div className="min-w-0 leading-tight">
+                  <div className="flex items-center gap-1.5">
+                    <h2 className="text-xs sm:text-sm font-extrabold text-white truncate">
+                      Daily Check-In
+                    </h2>
+                    <span className="text-[10px] sm:text-[11px] font-mono font-bold text-[#ffd34d] tabular-nums shrink-0">
+                      {completedDays}/{maxDays}d
+                    </span>
+                  </div>
+                  <p className="text-[9.5px] sm:text-[10.5px] text-[#bfdbfe] truncate">
+                    Tap day for ₹1 Coin · Paid entry only
+                  </p>
+                </div>
+              </div>
+
+              {/* Animated Bonus Wallet Counter */}
+              <div className="relative shrink-0">
+                {showCoinBurst && (
+                  <div
+                    key={`burst-${coinAnimNonce}`}
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center"
+                  >
+                    <span className="ibs-coin-fly inline-flex items-center justify-center w-6 h-6 rounded-full bg-gradient-to-b from-[#fff3b0] to-[#f59e0b] border-2 border-white text-[#2a1800] text-[10px] font-black shadow-[0_0_14px_rgba(255,211,77,0.95)]">
+                      ₹1
+                    </span>
+                    <span className="ibs-coin-float absolute -top-4 right-0 whitespace-nowrap text-[11px] font-extrabold text-[#4ade80] drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)]">
+                      +₹1 Coin!
+                    </span>
+                  </div>
+                )}
+
+                <div
+                  className={`ibs-ref-winbox border-[#f59e0b] px-2.5 py-1 flex items-center gap-1.5 ${
+                    walletPopActive ? 'ibs-wallet-pop border-[#4ade80]' : ''
+                  }`}
+                >
+                  <Wallet className="w-3.5 h-3.5 text-[#ffd34d] shrink-0" />
+                  <span className="text-xs sm:text-sm font-extrabold text-[#4ade80] tabular-nums">
+                    ₹{bonusBalanceInr.toLocaleString('en-IN')}
+                  </span>
+                  <span className="text-[9px] sm:text-[10px] font-semibold text-[#fde68a] whitespace-nowrap">
+                    Coins
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* Slim 7-Day Direct-Tap Tiles */}
+            <div className="grid grid-cols-7 gap-1 sm:gap-1.5">
+              {slots.map((slot) => {
+                const isClaimed = slot.status === 'claimed';
+                const isClaimable = slot.status === 'claimable' || (!user && slot.day === 1);
+                const isUpcoming = slot.status === 'upcoming';
+                const clickable = isClaimable && canClaimToday && !checkinClaiming;
+
+                return (
+                  <button
+                    key={slot.day}
+                    type="button"
+                    disabled={!clickable}
+                    onClick={() => {
+                      if (clickable) void handleClaimDailyCheckin();
+                    }}
+                    aria-label={`Day ${slot.day} reward ₹${slot.rewardInr}`}
+                    className={`min-h-[46px] sm:min-h-[52px] rounded-lg border px-0.5 py-1 flex flex-col items-center justify-center gap-0.5 text-center transition-all ${
+                      isClaimed
+                        ? 'bg-[#14532d]/85 border-[#4ade80] text-white shadow-[0_0_10px_rgba(74,222,128,0.28)]'
+                        : isClaimable
+                        ? 'bg-gradient-to-b from-[#4c1d95]/95 to-[#1e1b6b] border-[#ffd34d] text-white shadow-[0_0_12px_rgba(255,211,77,0.5)] cursor-pointer hover:brightness-110 active:scale-95'
+                        : isUpcoming
+                        ? 'bg-[#172554]/85 border-[#7dd3fc]/60 text-[#dbeafe] cursor-default'
+                        : 'bg-[#050b38]/80 border-[#3d6bff]/40 text-[#93c5fd] opacity-80 cursor-default'
+                    }`}
+                  >
+                    <span className="text-[8.5px] sm:text-[9.5px] font-bold leading-none whitespace-nowrap">
+                      D{slot.day}
+                    </span>
+
+                    <div
+                      className={`w-5 h-5 sm:w-6 sm:h-6 rounded-full flex items-center justify-center text-[9.5px] sm:text-[11px] font-black leading-none ${
+                        isClaimed
+                          ? 'bg-[#22c55e] text-white'
+                          : isClaimable
+                          ? 'ibs-coin-idle bg-gradient-to-b from-[#fff3b0] to-[#f59e0b] text-[#2a1800] border border-white'
+                          : 'bg-[#0d1c7a] border border-[#5a9bff]/45 text-[#ffd34d]'
+                      }`}
+                    >
+                      {isClaimed ? (
+                        <Check className="w-3 h-3 stroke-[3]" />
+                      ) : (
+                        `₹${slot.rewardInr}`
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {checkinError && (
+              <p className="text-[10.5px] font-bold text-[#ff8a96] leading-tight">
+                {checkinError}
+              </p>
+            )}
+
+            {/* Slim Glowing Streak Hairline */}
+            <div className="h-1 w-full rounded-full bg-[#050a3a] overflow-hidden">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-[#ffd34d] via-[#fbbf24] to-[#4ade80] transition-all duration-300"
+                style={{ width: `${Math.max(3, progressPct)}%` }}
+              />
+            </div>
+          </section>
+        );
+      })()}
+
       {/* 4. Three Reference Contest Cards Side-by-Side (Tap directly opens Payment Page or Approved Exam) */}
       <section
         id="home-scholarship-packages"
@@ -599,10 +842,12 @@ export function OverviewPage({
                 </h2>
                 <p className="text-[11px] sm:text-xs text-[#fde68a] leading-snug">
                   {user
-                    ? activeReferralCode
+                    ? isReferralUnlocked && activeReferralCode
                       ? `Your Code: ${activeReferralCode} · Tap to share invite link`
-                      : 'Tap to generate and share your personal referral link'
-                    : 'Sign up first to unlock your personal referral code & invite link'}
+                      : isDiamondPending
+                      ? '⏳ ₹100 Package UTR pending Admin approval · Link unlocks right after verification'
+                      : '🔒 Unlock your referral link by purchasing the ₹100 Diamond Package'
+                    : 'Sign up & purchase the ₹100 Diamond Package to unlock your referral link'}
                 </p>
               </div>
             </div>
@@ -612,34 +857,56 @@ export function OverviewPage({
               onClick={handleReferBadgeClick}
               className="ibs-ref-join-3 min-h-[40px] sm:min-h-[44px] rounded-full px-4 py-2 text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 hover:brightness-105 active:translate-y-[1px] transition-all"
             >
-              <span>{user ? 'Get Referral Link' : 'Refer & Sign Up'}</span>
+              <span>
+                {!user
+                  ? 'Refer & Sign Up'
+                  : isReferralUnlocked
+                  ? 'Get Referral Link'
+                  : 'Unlock Referral Link'}
+              </span>
               <span aria-hidden="true">→</span>
             </button>
           </div>
 
-          {/* 3-Level Escalating Commission Chart (5% -> 7% -> 10%) */}
-          <div className="grid grid-cols-3 gap-1.5 sm:gap-3">
+          {/* Sponsor + 3-Level Escalating Commission Chart (5% + 5% -> 7% -> 10%) */}
+          <div className={`grid grid-cols-2 ${sponsorEnabled ? 'sm:grid-cols-4' : 'sm:grid-cols-3'} gap-1.5 sm:gap-2.5`}>
             {[
+              ...(sponsorEnabled
+                ? [
+                    {
+                      key: 'sponsor',
+                      title: 'Sponsor Income',
+                      pct: activeSponsorPct,
+                      sub: 'Direct Referrer Bonus',
+                      borderCls: 'border-[#22c55e]',
+                      accentHex: '#4ade80',
+                      textCls: 'text-[#86efac]',
+                    },
+                  ]
+                : []),
               {
-                level: 1,
+                key: 'level-1',
+                title: getReferralLevelTitle(1),
                 pct: tier1Pct,
-                label: 'Direct Invite',
+                sub: 'Level 1 · Direct Invite',
                 borderCls: 'border-[#2d9bff]',
                 accentHex: '#38bdf8',
                 textCls: 'text-[#7dd3fc]',
               },
               {
-                level: 2,
+                key: 'level-2',
+                title: getReferralLevelTitle(2),
                 pct: tier2Pct,
-                label: '2nd Tier Team',
+                sub: 'Level 2 · 2nd Tier Team',
                 borderCls: 'border-[#a855f7]',
                 accentHex: '#c084fc',
                 textCls: 'text-[#e9d5ff]',
               },
               {
-                level: 3,
+                key: 'level-3',
+                title: getReferralLevelTitle(3),
                 pct: tier3Pct,
-                label: '3rd Tier Team',
+                sub: 'Level 3 · 3rd Tier Team',
                 borderCls: 'border-[#f59e0b]',
                 accentHex: '#fbbf24',
                 textCls: 'text-[#fde68a]',
@@ -648,14 +915,14 @@ export function OverviewPage({
               const barPct = Math.max(18, Math.min(100, Math.round((tier.pct / maxTierPct) * 100)));
               return (
                 <button
-                  key={tier.level}
+                  key={tier.key}
                   type="button"
                   onClick={handleReferBadgeClick}
                   className={`ibs-ref-winbox ${tier.borderCls} p-2 sm:p-3 text-left space-y-1.5 hover:brightness-110 transition-all cursor-pointer`}
                 >
                   <div className="flex items-start justify-between gap-1">
                     <span className={`text-[10px] sm:text-xs font-bold ${tier.textCls} leading-tight`}>
-                      {getReferralLevelTitle(tier.level)}
+                      {tier.title}
                     </span>
                     <span className="text-[10px] sm:text-xs font-semibold text-white/75 tabular-nums whitespace-nowrap shrink-0">
                       ₹{tier.pct}/₹100
@@ -678,12 +945,32 @@ export function OverviewPage({
                   </svg>
 
                   <p className="text-[9.5px] sm:text-[11px] font-medium text-[#cbd5ff] truncate">
-                    Level {tier.level} · {tier.label}
+                    {tier.sub}
                   </p>
                 </button>
               );
             })}
           </div>
+
+          {incomeShareEnabled && incomeSharePercents.length > 0 && (
+            <button
+              type="button"
+              onClick={handleReferBadgeClick}
+              className="w-full stage-subcard px-3 py-2 border-[#c084fc]/50 flex flex-wrap items-center justify-between gap-2 text-left hover:brightness-110 transition-all cursor-pointer"
+            >
+              <div className="min-w-0">
+                <p className="text-[11px] sm:text-xs font-extrabold text-[#e9d5ff]">
+                  Team Monthly Income Royalty · {incomeSharePercents.length} Levels ({incomeShareSummary}%)
+                </p>
+                <p className="text-[10px] sm:text-[11px] text-[#cbd5ff]">
+                  Each upline level automatically receives a {incomeSharePercents[0] ?? 6}% share on their team member&apos;s monthly income.
+                </p>
+              </div>
+              <span className="text-[11px] font-mono font-black text-[#ffd84a] whitespace-nowrap">
+                {incomeSharePercents.map((p, i) => `L${i + 1}:${p}%`).join(' · ')}
+              </span>
+            </button>
+          )}
         </div>
       </section>
 
@@ -700,7 +987,7 @@ export function OverviewPage({
             />
             <div className="min-w-0 leading-tight">
               <p className="text-[11px] sm:text-[16px] font-extrabold text-white tabular-nums truncate">
-                {stats ? `${stats.usersCount}+` : 'Active'}
+                {stats ? (stats.usersCount >= 10 ? `${stats.usersCount}+` : `${stats.usersCount}`) : 'Active'}
               </p>
               <p className="text-[8.5px] sm:text-[11px] font-semibold text-[#e4e9ff] leading-[1.12]">
                 Registered
@@ -798,7 +1085,11 @@ export function OverviewPage({
                     Refer others to help shape India&apos;s future.
                   </h3>
                   <p className="text-[11px] text-[#cbd5ff] leading-snug">
+                    {sponsorEnabled ? `Sponsor: ${activeSponsorPct}% · ` : ''}
                     {getReferralLevelTitle(1)}: {tier1Pct}% · {getReferralLevelTitle(2)}: {tier2Pct}% · {getReferralLevelTitle(3)}: {tier3Pct}%
+                    {incomeShareEnabled && incomeSharePercents.length > 0
+                      ? ` · Team Share: ${incomeSharePercents[0]}% × ${incomeSharePercents.length}L`
+                      : ''}
                   </p>
                 </div>
               </div>
@@ -814,7 +1105,40 @@ export function OverviewPage({
 
             {loadingReferral ? (
               <div className="stage-subcard p-4 text-center text-xs text-[#b9c3ff]">
-                Generating your personal referral code...
+                Checking your ₹100 package status...
+              </div>
+            ) : !isReferralUnlocked || !activeReferralCode ? (
+              <div className="space-y-3">
+                <div className="stage-subcard p-4 border-[#f59e0b]/60 space-y-2">
+                  <div className="flex items-center gap-2 text-[#ffd45a]">
+                    <Lock className="w-4 h-4 shrink-0" />
+                    <p className="text-xs sm:text-sm font-extrabold">
+                      Referral Link Locked (₹100 Package Required)
+                    </p>
+                  </div>
+                  <p className="text-xs text-[#dbeafe] leading-relaxed">
+                    {isDiamondPending
+                      ? 'Your ₹100 Diamond Scholarship Package UTR is pending Admin approval. Your referral link & code will unlock automatically as soon as it is verified.'
+                      : 'Your referral link and invite code unlock exclusively for members who purchase the ₹100 Diamond Scholarship Package. Once verified, you can invite friends right away and earn rewards.'}
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setReferralModalOpen(false);
+                    if (diamondContest) {
+                      onSelectContest(diamondContest);
+                    }
+                  }}
+                  className="stage-btn-gold w-full min-h-[44px] px-4 py-2.5 rounded-full text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-1.5"
+                >
+                  <span>
+                    {isDiamondPending
+                      ? 'Check ₹100 Package Status →'
+                      : 'Buy ₹100 Package to Unlock →'}
+                  </span>
+                </button>
               </div>
             ) : (
               <div className="space-y-3">
@@ -822,7 +1146,7 @@ export function OverviewPage({
                   <div className="min-w-0">
                     <p className="text-[11px] font-semibold text-[#b9c3ff]">Your Referral Code</p>
                     <p className="font-mono text-lg font-black text-[#ffd45a] tracking-wider truncate">
-                      {activeReferralCode || 'IBS-MEMBER'}
+                      {activeReferralCode}
                     </p>
                   </div>
                   <button

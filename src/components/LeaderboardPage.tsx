@@ -56,21 +56,20 @@ export function LeaderboardPage({
   onBack,
 }: LeaderboardPageProps) {
   const t = STAGE_I18N[lang];
-  const [scope, setScope] = useState<'global' | 'contest'>(
-    initialContestId ? 'contest' : 'global'
-  );
   const [selectedContestId, setSelectedContestId] = useState<string>(initialContestId || '');
   const [selectedLevel, setSelectedLevel] = useState<number>(1);
   const [requestedBatch, setRequestedBatch] = useState<number | undefined>(undefined);
 
   const [entries, setEntries] = useState<BatchLeaderboardEntry[]>([]);
   const [batchSize, setBatchSize] = useState<number>(100);
-  const [qualifiersCount, setQualifiersCount] = useState<number>(10);
+  const [topShortlistCount, setTopShortlistCount] = useState<number>(10);
+  const [qualifiersCount, setQualifiersCount] = useState<number>(1);
+  const [isFinalLevel, setIsFinalLevel] = useState<boolean>(false);
   const [activeBatchNumber, setActiveBatchNumber] = useState<number>(1);
   const [filledCount, setFilledCount] = useState<number>(0);
   const [batchComplete, setBatchComplete] = useState<boolean>(false);
   const [totalPaidParticipants, setTotalPaidParticipants] = useState<number>(0);
-  const [availableLevels, setAvailableLevels] = useState<number[]>([1]);
+  const [availableLevels, setAvailableLevels] = useState<number[]>([1, 2, 3, 4]);
   const [batchSummaries, setBatchSummaries] = useState<BatchSummaryInfo[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
 
@@ -95,7 +94,6 @@ export function LeaderboardPage({
   useEffect(() => {
     if (initialContestId) {
       setSelectedContestId(initialContestId);
-      setScope('contest');
       setRequestedBatch(undefined);
       setSelectedLevel(1);
     }
@@ -105,43 +103,40 @@ export function LeaderboardPage({
   const activeContest = sortedContests.find((c) => c._id === activeContestId) ?? sortedContests[0] ?? null;
 
   const loadBatchStandings = useCallback(async () => {
+    if (!activeContestId) {
+      setEntries([]);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
-      if (scope === 'contest' && activeContestId) {
-        const res = await api.contests.leaderboard(activeContestId, {
-          batch: requestedBatch,
-          level: selectedLevel,
-        });
-        setEntries(res.entries);
-        setBatchSize(res.batchSize || 100);
-        setQualifiersCount(res.qualifiersCount || 10);
-        setActiveBatchNumber(res.batchNumber || 1);
-        setFilledCount(res.filledCount ?? res.entries.length);
-        setBatchComplete(Boolean(res.batchComplete));
-        setTotalPaidParticipants(res.totalPaidParticipants ?? res.entries.length);
-        setAvailableLevels(res.availableLevels?.length ? res.availableLevels : [1]);
-        setBatchSummaries(res.batchSummaries || []);
-      } else {
-        const res = await api.contests.globalLeaderboard({
-          batch: requestedBatch,
-          level: selectedLevel,
-        });
-        setEntries(res.entries);
-        setBatchSize(res.batchSize || 100);
-        setQualifiersCount(res.qualifiersCount || 10);
-        setActiveBatchNumber(res.batchNumber || 1);
-        setFilledCount(res.filledCount ?? res.entries.length);
-        setBatchComplete(Boolean(res.batchComplete));
-        setTotalPaidParticipants(res.totalPaidParticipants ?? res.entries.length);
-        setAvailableLevels([1]);
-        setBatchSummaries(res.batchSummaries || []);
-      }
+      const res = await api.contests.leaderboard(activeContestId, {
+        batch: requestedBatch,
+        level: selectedLevel,
+      });
+      setEntries(res.entries);
+      setBatchSize(res.batchSize || (selectedLevel >= 2 ? 10 : 100));
+      setTopShortlistCount(res.topShortlistCount || 10);
+      setQualifiersCount(
+        typeof res.qualifiersCount === 'number'
+          ? res.qualifiersCount
+          : selectedLevel >= 4
+          ? 0
+          : 1
+      );
+      setIsFinalLevel(Boolean(res.isFinalLevel ?? selectedLevel >= 4));
+      setActiveBatchNumber(res.batchNumber || 1);
+      setFilledCount(res.filledCount ?? res.entries.length);
+      setBatchComplete(Boolean(res.batchComplete));
+      setTotalPaidParticipants(res.totalPaidParticipants ?? res.entries.length);
+      setAvailableLevels(res.availableLevels?.length ? res.availableLevels : [1, 2, 3, 4]);
+      setBatchSummaries(res.batchSummaries || []);
     } catch {
       // ignore transient network errors
     } finally {
       setLoading(false);
     }
-  }, [scope, activeContestId, requestedBatch, selectedLevel]);
+  }, [activeContestId, requestedBatch, selectedLevel]);
 
   useEffect(() => {
     void loadBatchStandings();
@@ -169,24 +164,36 @@ export function LeaderboardPage({
       setRowVisuals(Array.from({ length: n }, () => 'idle'));
       const pct = Math.min(99, Math.round((n / Math.max(1, batchSize)) * 100));
       setProgressPct(pct);
-      if (n === 0) {
+      if (isFinalLevel) {
         setStatusText(
-          `⏳ 0 / ${batchSize} Paid Users Completed (Batch #${activeBatchNumber}) — Top ${qualifiersCount} advance once 100/100 complete`
+          n === 0
+            ? `🏆 0 / ${batchSize} Finalists Completed (Level 4 Finale #${activeBatchNumber}) — All 10 Finalists win Rank #1–#10 Prizes at ${batchSize}/${batchSize}`
+            : `🏆 ${n} / ${batchSize} Finalists Completed (Level 4 Finale #${activeBatchNumber}) — ${batchSize - n} slots left before Rank #1–#10 Prizes unlock!`
+        );
+      } else if (selectedLevel === 1) {
+        setStatusText(
+          n === 0
+            ? `⏳ 0 / ${batchSize} Paid Users Completed (Batch #${activeBatchNumber}) — Top ${topShortlistCount} shortlist & #1 Winner advances to Level 2`
+            : `⏳ ${n} / ${batchSize} Paid Users Completed (Batch #${activeBatchNumber}) — ${batchSize - n} slots left before Top ${topShortlistCount} → #1 Winner selection`
         );
       } else {
         setStatusText(
-          `⏳ ${n} / ${batchSize} Paid Users Completed (Batch #${activeBatchNumber}) — ${batchSize - n} slots remaining before Next Level Top ${qualifiersCount} selection`
+          n === 0
+            ? `⏳ 0 / ${batchSize} Winners Completed (Level ${selectedLevel} Batch #${activeBatchNumber}) — #1 Winner advances to Level ${selectedLevel + 1}`
+            : `⏳ ${n} / ${batchSize} Winners Completed (Level ${selectedLevel} Batch #${activeBatchNumber}) — ${batchSize - n} slots left before #1 Winner advances to Level ${selectedLevel + 1}`
         );
       }
       return;
     }
 
-    // Batch is 100/100 complete: run reference elimination animation!
+    // Batch is complete: Levels 1-3 pick #1 Winner; Level 4 Grand Finale awards Rank #1-#10 Prizes!
     const byRankIndices = entries
       .map((_, i) => i)
       .sort((a, b) => entries[a].rank - entries[b].rank);
-    const winIndices = byRankIndices.slice(0, qualifiersCount);
-    const loseIndicesReversed = byRankIndices.slice(qualifiersCount).reverse();
+    const shortlistIndices = byRankIndices.slice(0, topShortlistCount);
+    const finalWinnerCount = isFinalLevel ? Math.min(n, topShortlistCount) : qualifiersCount;
+    const winIndices = byRankIndices.slice(0, finalWinnerCount);
+    const loseIndicesReversed = byRankIndices.slice(topShortlistCount).reverse();
     const reduce =
       typeof window !== 'undefined' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -200,7 +207,7 @@ export function LeaderboardPage({
     if (runId !== animRunRef.current) return;
 
     if (!reduce) {
-      // Phase 1: 3s scan across all 100 participants with red/green flicker
+      // Phase 1: 3s scan across all participants with red/green flicker
       const t0 = performance.now();
       const dur = 3000;
       while (performance.now() - t0 < dur) {
@@ -214,7 +221,7 @@ export function LeaderboardPage({
         await sleep(100);
       }
 
-      // Phase 2: Lock slowest / lowest-scoring participants out pair by pair
+      // Phase 2: Lock out participants outside Top 10 (only needed when batch > 10, i.e., Level 1)
       const lockedSet = new Set<number>();
       let left = n;
       setScanIndex(null);
@@ -231,37 +238,47 @@ export function LeaderboardPage({
             return Math.random() < 0.5 ? 'r' : 'g';
           })
         );
-        setStatusText(`⏳ Comparing score & speed… ${left} still in the race`);
+        setStatusText(`⏳ Shortlisting Top ${topShortlistCount} fastest accurate… ${left} still in the race`);
         setProgressPct(Math.round((left / n) * 100));
         await sleep(75);
       }
 
-      // Phase 3: Final 10 suspense flicker
+      // Phase 3: Top 10 suspense flicker -> finalize Level Winner or Grand Finale Ranks 1-10
       for (let f = 0; f < 7; f++) {
         if (runId !== animRunRef.current) return;
         const isRedTick = f % 2 === 0;
         setRowVisuals(
           Array.from({ length: n }, (_, i) => {
-            if (winIndices.includes(i)) return isRedTick ? 'r' : 'g';
+            if (shortlistIndices.includes(i)) return isRedTick ? 'r' : 'g';
             return 'fin';
           })
         );
-        setStatusText(`⏳ Final ${qualifiersCount} decided…`);
-        setProgressPct(Math.round((qualifiersCount / n) * 100));
+        setStatusText(
+          isFinalLevel
+            ? `🏆 Ranking ${finalWinnerCount} Grand Finalists for Rank #1–#${finalWinnerCount} Prizes…`
+            : `⏳ Top ${Math.min(n, topShortlistCount)} shortlisted — picking #1 Winner for Level ${selectedLevel + 1}…`
+        );
+        setProgressPct(Math.round((Math.max(1, finalWinnerCount) / n) * 100));
         await sleep(130);
       }
     }
 
     if (runId !== animRunRef.current) return;
 
-    // Final State: 10 Gold/Green WINNERS + 90 Red OUT
+    // Final State
     const winSet = new Set(winIndices);
     setScanIndex(null);
     setRowVisuals(Array.from({ length: n }, (_, i) => (winSet.has(i) ? 'win' : 'fin')));
-    setStatusText(`✅ Top ${qualifiersCount} fastest accurate selected for the Next Level`);
+    setStatusText(
+      isFinalLevel
+        ? `🏆 Level 4 Grand Finale Complete — All ${finalWinnerCount} Finalists awarded Rank #1–#${finalWinnerCount} Prizes!`
+        : selectedLevel === 1
+        ? `✅ Top ${topShortlistCount} Shortlisted — Rank #1 Winner advances to Level 2!`
+        : `✅ Level ${selectedLevel} Batch #${activeBatchNumber} Complete — Rank #1 Winner advances to Level ${selectedLevel + 1}!`
+    );
     setProgressPct(100);
     setQualVisible(true);
-  }, [entries, loading, batchComplete, batchSize, activeBatchNumber, qualifiersCount]);
+  }, [entries, loading, batchComplete, batchSize, activeBatchNumber, topShortlistCount, qualifiersCount, selectedLevel, isFinalLevel]);
 
   useEffect(() => {
     void runBatchSequence();
@@ -310,8 +327,8 @@ export function LeaderboardPage({
   }
 
   const topTenWinners = useMemo(
-    () => [...entries].sort((a, b) => a.rank - b.rank).slice(0, qualifiersCount),
-    [entries, qualifiersCount]
+    () => [...entries].sort((a, b) => a.rank - b.rank).slice(0, topShortlistCount),
+    [entries, topShortlistCount]
   );
 
   const userEntry = useMemo(
@@ -341,42 +358,31 @@ export function LeaderboardPage({
         />
       </section>
 
-      {/* 2. Reference Tabs: Overall | ₹25 Contest | ₹50 Contest | ₹100 Contest */}
+      {/* 2. Package Contest Tabs: ₹30 Contest | ₹50 Contest | ₹100 Contest */}
       <section aria-label="Leaderboard Contest Tabs" className="space-y-2">
         <div className="ibs-batch-tabs">
-          <button
-            type="button"
-            onClick={() => {
-              setScope('global');
-              setRequestedBatch(undefined);
-              setSelectedLevel(1);
-            }}
-            className={`ibs-batch-tab ${scope === 'global' ? 'is-active' : ''}`}
-          >
-            <img
-              src={refLbTrophyTabImg}
-              alt=""
-              aria-hidden="true"
-              referrerPolicy="no-referrer"
-              className="w-4 h-4 object-contain mix-blend-lighten shrink-0"
-            />
-            <span>Overall</span>
-          </button>
-
           {sortedContests.map((contest) => {
-            const active = scope === 'contest' && activeContestId === contest._id;
+            const active = activeContestId === contest._id;
             return (
               <button
                 key={contest._id}
                 type="button"
                 onClick={() => {
-                  setScope('contest');
                   setSelectedContestId(contest._id);
                   setRequestedBatch(undefined);
                   setSelectedLevel(1);
                 }}
                 className={`ibs-batch-tab ${active ? 'is-active' : ''}`}
               >
+                {active && (
+                  <img
+                    src={refLbTrophyTabImg}
+                    alt=""
+                    aria-hidden="true"
+                    referrerPolicy="no-referrer"
+                    className="w-4 h-4 object-contain mix-blend-lighten shrink-0"
+                  />
+                )}
                 <span>{formatContestTabLabel(contest)}</span>
               </button>
             );
@@ -407,24 +413,32 @@ export function LeaderboardPage({
             )}
 
             {availableLevels.length > 1 && (
-              <div className="flex items-center gap-1.5">
-                {availableLevels.map((lvl) => (
-                  <button
-                    key={lvl}
-                    type="button"
-                    onClick={() => {
-                      setSelectedLevel(lvl);
-                      setRequestedBatch(undefined);
-                    }}
-                    className={`min-h-[34px] px-3 py-1 rounded-full text-xs font-bold border transition-all ${
-                      selectedLevel === lvl
-                        ? 'bg-[#1faa59] border-[#5dffa0] text-white'
-                        : 'bg-[#0c1a72] border-[#3d6bff] text-[#dbe4ff]'
-                    }`}
-                  >
-                    Level {lvl}
-                  </button>
-                ))}
+              <div className="flex flex-wrap items-center gap-1.5">
+                {availableLevels.map((lvl) => {
+                  const lbl =
+                    lvl === 1
+                      ? 'L1 · 100→10→1'
+                      : lvl >= 4
+                      ? 'L4 · Finale (10)'
+                      : `L${lvl} · 10→1`;
+                  return (
+                    <button
+                      key={lvl}
+                      type="button"
+                      onClick={() => {
+                        setSelectedLevel(lvl);
+                        setRequestedBatch(undefined);
+                      }}
+                      className={`min-h-[34px] px-3 py-1 rounded-full text-xs font-bold border transition-all ${
+                        selectedLevel === lvl
+                          ? 'bg-[#1faa59] border-[#5dffa0] text-white'
+                          : 'bg-[#0c1a72] border-[#3d6bff] text-[#dbe4ff] hover:border-[#7eb8ff]'
+                      }`}
+                    >
+                      {lbl}
+                    </button>
+                  );
+                })}
               </div>
             )}
           </div>
@@ -445,17 +459,23 @@ export function LeaderboardPage({
         <progress
           value={progressPct}
           max={100}
-          aria-label="100-user batch qualification progress"
+          aria-label="Tournament batch qualification progress"
           className="ibs-batch-progress"
         />
 
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="ibs-batch-legend">
-            <span className="ibs-batch-legend-g">Selected (Top {qualifiersCount} accurate + fastest)</span>
-            <span className="ibs-batch-legend-r">Not selected</span>
+            <span className="ibs-batch-legend-g">
+              {isFinalLevel
+                ? 'Rank #1–#10 Finalist Prize Winners'
+                : selectedLevel === 1
+                ? `Winner (#1 of Top ${topShortlistCount} → Level 2)`
+                : `Winner (#1 of ${batchSize} → Level ${selectedLevel + 1})`}
+            </span>
+            {!isFinalLevel && <span className="ibs-batch-legend-r">Not advancing</span>}
           </div>
           <span className="text-[10.5px] font-mono text-[#93c5fd] tabular-nums">
-            {wsConnected ? '● Live Sync' : '● Synced'} · Total Paid: {totalPaidParticipants}
+            {wsConnected ? '● Live Sync' : '● Synced'} · Total Entries: {totalPaidParticipants}
           </span>
         </div>
       </section>
@@ -474,9 +494,12 @@ export function LeaderboardPage({
               <span className="font-bold text-[#ffd34d]">You (Slot #{userEntry.slotNumber}):</span>
               <span className="font-mono font-bold tabular-nums">
                 Score {userEntry.score}/{userEntry.maxScore} · {fmtMs(userEntry.timeTakenMs, userEntry.timeTakenSec)} · Rank #{userEntry.rank}
+                {isFinalLevel && batchComplete && userEntry.scholarshipAwardInr > 0
+                  ? ` · Prize ₹${userEntry.scholarshipAwardInr.toLocaleString('en-IN')}`
+                  : ''}
               </span>
             </div>
-            {userQualifiedInBatch && launchNextLevelContest && onEnterContest && (
+            {!isFinalLevel && userEntry.level < 4 && userQualifiedInBatch && launchNextLevelContest && onEnterContest && (
               <button
                 type="button"
                 onClick={() => onEnterContest(launchNextLevelContest)}
@@ -489,9 +512,13 @@ export function LeaderboardPage({
         ) : (
           <div className="stage-subcard px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="text-[#dbe4ff]">
-              Complete the 5-question paid exam to claim your slot inside Batch #{activeBatchNumber} (100 users max).
+              {selectedLevel === 1
+                ? `Complete the 5-question paid exam to claim your slot inside Batch #${activeBatchNumber} (100 users max).`
+                : isFinalLevel
+                ? `Level 4 Grand Finale gathers 10 Level-3 Champions. All 10 Finalists receive Rank #1–#10 Scholarship Prizes!`
+                : `Level ${selectedLevel} gathers 10 Level-${selectedLevel - 1} Winners. Rank #1 advances to Level ${selectedLevel + 1}!`}
             </span>
-            {activeContest && onEnterContest && (
+            {selectedLevel === 1 && activeContest && onEnterContest && (
               <button
                 type="button"
                 onClick={() => onEnterContest(activeContest)}
@@ -511,45 +538,81 @@ export function LeaderboardPage({
         </div>
       )}
 
-      {/* 4. Qualification Panel (#qual — Revealed after 100/100 selection completes) */}
+      {/* 4. Top 10 / Grand Finale / Next-Level Winner Panel */}
       {qualVisible && batchComplete && topTenWinners.length > 0 && (
-        <section aria-label="Selected for Next Level" className="ibs-batch-qual space-y-2">
+        <section aria-label="Tournament Winners Panel" className="ibs-batch-qual space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-[15px] font-bold text-[#b9ffd2]">
-              🏆 Selected for Next Level (Batch #{activeBatchNumber})
+              {isFinalLevel
+                ? `🏆 Level 4 Grand Finale — 10 Prize Winners (Batch #${activeBatchNumber})`
+                : selectedLevel === 1
+                ? `🏆 Top ${topShortlistCount} Shortlist · #1 Winner Advances to Level 2 (Batch #${activeBatchNumber})`
+                : `🏆 Level ${selectedLevel} Standings · #1 Winner Advances to Level ${selectedLevel + 1} (Batch #${activeBatchNumber})`}
             </h2>
-            {launchNextLevelContest && onEnterContest && (
+            {!isFinalLevel && selectedLevel < 4 && launchNextLevelContest && onEnterContest && (
               <button
                 type="button"
                 onClick={() => onEnterContest(launchNextLevelContest)}
                 className="stage-btn-gold min-h-[36px] px-3.5 py-1 text-xs font-black"
               >
-                🚀 Enter Next Level Exam →
+                🚀 Enter Level {selectedLevel + 1} Exam →
               </button>
             )}
           </div>
 
-          <div>
-            {topTenWinners.map((winner, r) => (
-              <div key={winner.attemptId} className="ibs-batch-qi">
-                <b className="ibs-batch-qi-rank">{r + 1}</b>
-                <span className="flex-1 text-[13px] font-semibold text-white truncate">
-                  {winner.userName}
-                  {user && winner.userId === user.id ? ' (You)' : ''}
-                </span>
-                <span className="text-[11px] font-mono text-[#b9ffd2] tabular-nums shrink-0">
-                  {winner.correctCount}/{winner.totalQuestions} · {winner.score}pts
-                </span>
-                <i className="not-italic text-[13px] font-bold text-[#ffd34d] tabular-nums shrink-0">
-                  {fmtMs(winner.timeTakenMs, winner.timeTakenSec)}
-                </i>
-              </div>
-            ))}
+          <div className="space-y-1">
+            {topTenWinners.map((winner, r) => {
+              const isChampion = isFinalLevel ? true : winner.qualifiedNextLevel || r === 0;
+              const isFirst = r === 0;
+              const prizeInr = winner.scholarshipAwardInr ?? 0;
+              return (
+                <div
+                  key={winner.attemptId}
+                  className={`ibs-batch-qi ${
+                    isFirst
+                      ? 'ring-2 ring-[#ffd34d] bg-[#14532d]/90 rounded-xl px-2'
+                      : isFinalLevel
+                      ? 'bg-[#0e4429]/75 border border-[#4ade80]/30 rounded-xl px-2'
+                      : 'opacity-90'
+                  }`}
+                >
+                  <b className="ibs-batch-qi-rank">{r + 1}</b>
+                  <span className="flex-1 text-[13px] font-semibold text-white truncate">
+                    {winner.userName}
+                    {user && winner.userId === user.id ? ' (You)' : ''}
+                    <span
+                      className={`ml-1.5 text-[10px] font-extrabold ${
+                        isFirst || isFinalLevel ? 'text-[#ffd34d]' : 'text-[#93c5fd]'
+                      }`}
+                    >
+                      {isFinalLevel
+                        ? `· 🏆 Rank #${r + 1} Prize`
+                        : isChampion
+                        ? `· ✔ WINNER → Level ${selectedLevel + 1}`
+                        : selectedLevel === 1
+                        ? '· Top 10'
+                        : `· Level ${selectedLevel}`}
+                    </span>
+                  </span>
+                  <span className="text-[11px] font-mono text-[#b9ffd2] tabular-nums shrink-0">
+                    {winner.correctCount}/{winner.totalQuestions} · {winner.score}pts
+                  </span>
+                  {isFinalLevel && prizeInr > 0 && (
+                    <span className="text-[12px] font-mono font-black text-[#4ade80] tabular-nums shrink-0">
+                      ₹{prizeInr.toLocaleString('en-IN')}
+                    </span>
+                  )}
+                  <i className="not-italic text-[13px] font-bold text-[#ffd34d] tabular-nums shrink-0">
+                    {fmtMs(winner.timeTakenMs, winner.timeTakenSec)}
+                  </i>
+                </div>
+              );
+            })}
           </div>
         </section>
       )}
 
-      {/* 5. 100-Slot Animated Participant Grid (#grid) */}
+      {/* 5. Animated Participant Batch Grid (#grid) */}
       <section ref={gridRef} aria-label="Paid Participants Batch Grid" className="flex flex-col gap-1.5 my-3">
         {loading && entries.length === 0 ? (
           <div className="ibs-lb-tbl py-10 text-center text-xs sm:text-sm text-[#b9c3ff]">
@@ -558,12 +621,16 @@ export function LeaderboardPage({
         ) : entries.length === 0 ? (
           <div className="ibs-lb-tbl py-10 px-4 text-center space-y-3">
             <p className="text-sm font-bold text-white">
-              0 / {batchSize} Paid Participants in Batch #{activeBatchNumber} yet.
+              0 / {batchSize} {isFinalLevel ? 'Finalists' : selectedLevel >= 2 ? `Level ${selectedLevel - 1} Winners` : 'Paid Participants'} in Level {selectedLevel} Batch #{activeBatchNumber} yet.
             </p>
             <p className="text-xs text-[#93c5fd] max-w-md mx-auto">
-              Every Admin-approved paid user gets 5 questions and joins this 100-slot batch. Once 100 paid users finish, the Top 10 fastest accurate scholars advance to the Next Level!
+              {isFinalLevel
+                ? `Once 10 Level-3 Champions complete Level 4 Grand Finale, all 10 Finalists receive their Rank #1–#10 Scholarship Prizes automatically!`
+                : selectedLevel === 1
+                ? `Every Admin-approved paid user gets 5 questions and joins this 100-slot batch. Once 100 paid users finish, Top 10 are shortlisted and Rank #1 Winner advances to Level 2!`
+                : `10 Winners from Level ${selectedLevel - 1} form this Level ${selectedLevel} batch. Rank #1 Winner advances to Level ${selectedLevel + 1}!`}
             </p>
-            {activeContest && onEnterContest && (
+            {selectedLevel === 1 && activeContest && onEnterContest && (
               <button
                 type="button"
                 onClick={() => onEnterContest(activeContest)}
@@ -625,7 +692,6 @@ export function LeaderboardPage({
                   </p>
                   <p className="text-[10px] font-mono text-[#cbd5ff]/85 tabular-nums truncate">
                     {entry.correctCount}/{entry.totalQuestions} Correct · {entry.score} pts
-                    {scope === 'global' && entry.contestTitle ? ` · ${entry.contestTitle.replace(/^IBS\s+/, '')}` : ''}
                   </p>
                 </div>
 
@@ -633,17 +699,37 @@ export function LeaderboardPage({
 
                 <span className="ibs-batch-st">
                   {isWin ? (
-                    <>
-                      ✔ SELECTED
-                      <small className="block text-[8.5px] font-bold">Next Level ➜</small>
-                    </>
+                    isFinalLevel ? (
+                      <>
+                        🏆 RANK #{entry.rank}
+                        <small className="block text-[8.5px] font-extrabold text-[#ffd34d]">
+                          ₹{(entry.scholarshipAwardInr ?? 0).toLocaleString('en-IN')}
+                        </small>
+                      </>
+                    ) : (
+                      <>
+                        ✔ WINNER
+                        <small className="block text-[8.5px] font-bold">Level {selectedLevel + 1} ➜</small>
+                      </>
+                    )
                   ) : isFin ? (
-                    '✕ OUT'
+                    selectedLevel === 1 && entry.isProvisionalTopTen ? (
+                      <>
+                        ★ TOP {topShortlistCount}
+                        <small className="block text-[8.5px] font-semibold">Finalist</small>
+                      </>
+                    ) : (
+                      '✕ OUT'
+                    )
                   ) : isPendingWait ? (
                     <>
                       Rank #{entry.rank}
                       <small className="block text-[8.5px] font-semibold">
-                        {entry.isProvisionalTopTen ? 'In Top 10' : 'In Race'}
+                        {isFinalLevel
+                          ? 'Prize Rank'
+                          : selectedLevel === 1 && entry.isProvisionalTopTen
+                          ? `In Top ${topShortlistCount}`
+                          : 'In Race'}
                       </small>
                     </>
                   ) : null}
@@ -653,13 +739,18 @@ export function LeaderboardPage({
           })
         )}
 
-        {/* Open Batch Slots Notice when < 100 Paid Users */}
+        {/* Open Batch Slots Notice when < batchSize Participants */}
         {!batchComplete && filledCount > 0 && (
           <div className="stage-subcard p-3.5 mt-1 flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="text-[#cbd5ff]">
-              <strong className="text-[#ffd34d] tabular-nums">{batchSize - filledCount} paid slots open</strong> in Batch #{activeBatchNumber}. Elimination &amp; Top {qualifiersCount} selection triggers automatically at 100/100!
+              <strong className="text-[#ffd34d] tabular-nums">{batchSize - filledCount} slots open</strong> in Level {selectedLevel} Batch #{activeBatchNumber}.{' '}
+              {isFinalLevel
+                ? `Rank #1–#10 Scholarship Prizes unlock automatically at ${batchSize}/${batchSize}!`
+                : selectedLevel === 1
+                ? `Top ${topShortlistCount} shortlist & #1 Winner selection triggers automatically at ${batchSize}/${batchSize}!`
+                : `#1 Winner advances to Level ${selectedLevel + 1} automatically at ${batchSize}/${batchSize}!`}
             </span>
-            {activeContest && onEnterContest && (
+            {selectedLevel === 1 && activeContest && onEnterContest && (
               <button
                 type="button"
                 onClick={() => onEnterContest(activeContest)}

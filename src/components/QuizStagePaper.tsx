@@ -633,13 +633,13 @@ export function QuizStagePaper({
             </div>
           )}
 
-          {/* Bottom-left ● LIVE / ● DEMO badge */}
+          {/* Bottom-left ● LIVE / ● CAM OFF badge */}
           <span
             className={`absolute left-2.5 bottom-2.5 px-2 py-0.5 rounded-md text-[10px] font-extrabold text-white tracking-wide ${
               cameraStream ? 'bg-[#e03144] animate-pulse' : 'bg-[#0a1580]/90 border border-[#f5c542]/60'
             }`}
           >
-            {cameraStream ? '● LIVE' : '● DEMO'}
+            {cameraStream ? '● LIVE' : '● CAM OFF'}
           </span>
         </div>
       ) : (

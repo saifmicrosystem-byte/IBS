@@ -16,6 +16,7 @@ import {
   getAdminReferralOverview,
   listAllWithdrawals,
   rejectWithdrawalRequest,
+  settleMonthlyIncomeShare,
   updateReferralSettings,
 } from '../services/referralService.js';
 
@@ -47,6 +48,8 @@ const contestSchema = z.object({
   marksPerQuestion: z.number().int().min(1).max(20).default(4),
   negativeMarking: z.number().min(0).max(10).default(1),
   maxSeats: z.number().int().min(10).max(50000).default(500),
+  liveExamAt: z.string().trim().max(80).nullable().optional(),
+  liveExamNotice: z.string().trim().min(3).max(400).optional(),
   status: z.enum(['upcoming', 'live', 'completed']).default('live'),
 });
 
@@ -217,7 +220,7 @@ router.patch('/contests/:id', async (req, res) => {
     const body = sanitizeInput(req.body);
     const parsed = contestSchema.partial().safeParse(body);
     if (!parsed.success) {
-      res.status(400).json({ error: 'Invalid contest update' });
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid contest update' });
       return;
     }
     const updated = await db.contests.update(req.params.id, parsed.data);
@@ -225,6 +228,7 @@ router.patch('/contests/:id', async (req, res) => {
       res.status(404).json({ error: 'Contest not found' });
       return;
     }
+    realtimeHub.broadcast('leaderboard:updated', { contestId: updated._id });
     res.json({ contest: updated });
   } catch {
     res.status(500).json({ error: 'Failed to update contest' });
@@ -506,6 +510,11 @@ router.put('/referrals/settings', async (req, res) => {
       enabled: z.boolean(),
       maxLevels: z.number().int().min(1).max(50),
       levelPercents: z.array(z.number().min(0).max(50)).min(1).max(50),
+      sponsorEnabled: z.boolean().optional(),
+      sponsorPercent: z.number().min(0).max(50).optional(),
+      incomeShareEnabled: z.boolean().optional(),
+      incomeShareMaxLevels: z.number().int().min(1).max(50).optional(),
+      incomeSharePercents: z.array(z.number().min(0).max(50)).min(1).max(50).optional(),
       rankRewardsEnabled: z.boolean(),
       rankTiers: z.array(rankTierSchema).max(50),
     });
@@ -517,9 +526,34 @@ router.put('/referrals/settings', async (req, res) => {
     }
 
     const updated = await updateReferralSettings(parsed.data);
+    realtimeHub.broadcast('analytics:updated', { referralSettingsUpdated: true });
     res.json({ settings: updated });
   } catch (err) {
     res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to update referral settings' });
+  }
+});
+
+router.post('/referrals/settle-income-share', async (req, res) => {
+  try {
+    const body = sanitizeInput(req.body || {});
+    const schema = z.object({
+      month: z.string().trim().regex(/^\d{4}-\d{2}$/, 'Enter month in YYYY-MM format').optional(),
+    });
+    const parsed = schema.safeParse(body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid month format' });
+      return;
+    }
+
+    const summary = await settleMonthlyIncomeShare(parsed.data.month);
+    if (summary.creditsIssued > 0) {
+      realtimeHub.broadcast('payment:updated', { incomeShareSettled: true, month: summary.month });
+    }
+    res.json(summary);
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'Failed to settle monthly team income share',
+    });
   }
 });
 

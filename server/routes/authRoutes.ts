@@ -5,7 +5,7 @@ import { db } from '../repositories/dataStore.js';
 import { env } from '../config/env.js';
 import { adminAuth } from '../lib/firebase-admin.ts';
 import { getOrCreateUser } from '../../src/db/users.ts';
-import { bindReferralByCode, ensureUserReferralCode } from '../services/referralService.js';
+import { bindReferralByCode, getUserReferralAccess } from '../services/referralService.js';
 import {
   AuthenticatedRequest,
   requireAuth,
@@ -55,9 +55,14 @@ function serializeUser(u: {
   xp: number;
   streakDays: number;
   referralCode?: string;
+  referralUnlocked?: boolean;
   walletBalancePaise?: number;
+  bonusBalancePaise?: number;
+  checkinDaysCount?: number;
+  lastCheckinDateIst?: string;
   currentRankTitle?: string;
 }) {
+  const referralUnlocked = Boolean(u.referralUnlocked);
   return {
     id: u._id,
     name: u.name,
@@ -67,8 +72,12 @@ function serializeUser(u: {
     institution: u.institution || u.state || '',
     xp: u.xp,
     streakDays: u.streakDays,
-    referralCode: u.referralCode || '',
+    referralUnlocked,
+    referralCode: referralUnlocked ? u.referralCode || '' : '',
     walletBalanceInr: Number((((u.walletBalancePaise ?? 0) as number) / 100).toFixed(2)),
+    bonusBalanceInr: Number((((u.bonusBalancePaise ?? 0) as number) / 100).toFixed(2)),
+    checkinDaysCount: u.checkinDaysCount ?? 0,
+    lastCheckinDateIst: u.lastCheckinDateIst || '',
     currentRankTitle: u.currentRankTitle || 'Member',
   };
 }
@@ -103,7 +112,7 @@ router.post('/firebase', async (req, res) => {
     if (extra.referralCode && !pgUser.referredByUserId) {
       await bindReferralByCode(pgUser.id, extra.referralCode).catch(() => undefined);
     }
-    const referralCode = pgUser.referralCode || (await ensureUserReferralCode(pgUser.id));
+    const referralAccess = await getUserReferralAccess(String(pgUser.id));
 
     res.json({
       user: serializeUser({
@@ -115,8 +124,12 @@ router.post('/firebase', async (req, res) => {
         institution: pgUser.institution,
         xp: pgUser.xp,
         streakDays: pgUser.streakDays,
-        referralCode,
+        referralUnlocked: referralAccess.unlocked,
+        referralCode: referralAccess.referralCode,
         walletBalancePaise: pgUser.walletBalancePaise,
+        bonusBalancePaise: pgUser.bonusBalancePaise,
+        checkinDaysCount: pgUser.checkinDaysCount,
+        lastCheckinDateIst: pgUser.lastCheckinDateIst,
         currentRankTitle: pgUser.currentRankTitle,
       }),
     });
@@ -157,7 +170,7 @@ router.post('/register', async (req, res) => {
     if (parsed.data.referralCode) {
       await bindReferralByCode(Number(user._id), parsed.data.referralCode).catch(() => undefined);
     }
-    const referralCode = user.referralCode || (await ensureUserReferralCode(Number(user._id)));
+    const referralAccess = await getUserReferralAccess(user._id);
 
     const token = signAuthToken({
       userId: user._id,
@@ -166,7 +179,14 @@ router.post('/register', async (req, res) => {
       role: 'student',
     });
 
-    res.status(201).json({ token, user: serializeUser({ ...user, referralCode }) });
+    res.status(201).json({
+      token,
+      user: serializeUser({
+        ...user,
+        referralUnlocked: referralAccess.unlocked,
+        referralCode: referralAccess.referralCode,
+      }),
+    });
   } catch {
     res.status(500).json({ error: 'Failed to create account' });
   }
@@ -200,7 +220,16 @@ router.post('/login', async (req, res) => {
       role: user.role,
     });
 
-    res.json({ token, user: serializeUser(user) });
+    const referralAccess = await getUserReferralAccess(user._id);
+
+    res.json({
+      token,
+      user: serializeUser({
+        ...user,
+        referralUnlocked: referralAccess.unlocked,
+        referralCode: referralAccess.referralCode,
+      }),
+    });
   } catch {
     res.status(500).json({ error: 'Authentication failed' });
   }
@@ -213,8 +242,14 @@ router.get('/me', requireAuth, async (req: AuthenticatedRequest, res) => {
       res.status(404).json({ error: 'User not found' });
       return;
     }
-    const referralCode = user.referralCode || (await ensureUserReferralCode(Number(user._id)));
-    res.json({ user: serializeUser({ ...user, referralCode }) });
+    const referralAccess = await getUserReferralAccess(user._id);
+    res.json({
+      user: serializeUser({
+        ...user,
+        referralUnlocked: referralAccess.unlocked,
+        referralCode: referralAccess.referralCode,
+      }),
+    });
   } catch {
     res.status(500).json({ error: 'Failed to load profile' });
   }

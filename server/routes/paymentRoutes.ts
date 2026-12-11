@@ -12,6 +12,10 @@ import {
 } from '../services/paymentService.js';
 import { realtimeHub } from '../services/realtimeService.js';
 import { distributeReferralRewardsForPayment } from '../services/referralService.js';
+import {
+  payContestUsingBonusAndWallet,
+  reserveBonusForUtrPayment,
+} from '../services/checkinService.js';
 
 const router = Router();
 
@@ -28,6 +32,12 @@ const submitUtrSchema = z.object({
     .max(36, 'UTR number cannot exceed 36 characters')
     .regex(/^[A-Za-z0-9-]+$/, 'UTR can only contain letters, digits, or hyphens'),
   payerUpiId: z.string().trim().max(100).optional(),
+  useBonusCoins: z.boolean().optional(),
+});
+
+const payWithWalletSchema = z.object({
+  contestId: z.string().min(1),
+  useWithdrawableToo: z.boolean().optional(),
 });
 
 const verifyPaymentSchema = z.object({
@@ -37,8 +47,8 @@ const verifyPaymentSchema = z.object({
   method: z.string().trim().max(40).default('UPI / Card'),
 });
 
-// Temporary launch-testing toggle: set to false later to enforce paid-only entry for ₹30 / ₹50 / ₹100
-const ENABLE_FREE_TEST_ENTRY = true;
+// Live production mode: enforce paid entry for ₹30 / ₹50 / ₹100 unless explicitly overridden in env
+const ENABLE_FREE_TEST_ENTRY = process.env.ENABLE_FREE_TEST_ENTRY === 'true';
 
 router.get('/upi-config', async (_req, res) => {
   try {
@@ -175,16 +185,34 @@ router.post('/submit-utr', requireAuth, async (req: AuthenticatedRequest, res) =
     }
 
     const user = await db.users.findById(req.user!.userId);
-    const payment = await db.payments.submitManualUtr({
-      userId: req.user!.userId,
-      userName: user?.name || req.user!.name,
-      userEmail: user?.email || req.user!.email,
-      contestId: contest._id,
-      contestTitle: contest.title,
-      amountInr: contest.entryFeeInr,
-      utrNumber: normalizedUtr,
-      payerUpiId: parsed.data.payerUpiId,
-    });
+    let payment = null;
+    if (parsed.data.useBonusCoins) {
+      const reserved = await reserveBonusForUtrPayment({
+        userIdOrUid: req.user!.userId,
+        contestId: contest._id,
+        contestTitle: contest.title,
+        entryFeeInr: contest.entryFeeInr,
+        utrNumber: normalizedUtr,
+        payerUpiId: parsed.data.payerUpiId,
+      });
+      payment = await db.payments.findByOrderId(reserved.orderId);
+    } else {
+      payment = await db.payments.submitManualUtr({
+        userId: req.user!.userId,
+        userName: user?.name || req.user!.name,
+        userEmail: user?.email || req.user!.email,
+        contestId: contest._id,
+        contestTitle: contest.title,
+        amountInr: contest.entryFeeInr,
+        utrNumber: normalizedUtr,
+        payerUpiId: parsed.data.payerUpiId,
+      });
+    }
+
+    if (!payment) {
+      res.status(500).json({ error: 'Unable to record payment submission' });
+      return;
+    }
 
     realtimeHub.broadcast('payment:updated', {
       userId: req.user!.userId,
@@ -199,6 +227,84 @@ router.post('/submit-utr', requireAuth, async (req: AuthenticatedRequest, res) =
     });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : 'Unable to submit UTR' });
+  }
+});
+
+// Pay full contest entry fee instantly using Check-in Bonus Coins (and optionally Wallet Balance)
+router.post('/pay-with-wallet', requireAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const body = sanitizeInput(req.body || {});
+    const parsed = payWithWalletSchema.safeParse(body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Valid contestId is required' });
+      return;
+    }
+
+    const contest = await db.contests.findById(parsed.data.contestId);
+    if (!contest) {
+      res.status(404).json({ error: 'Scholarship package not found' });
+      return;
+    }
+    if (contest.status === 'upcoming') {
+      res.status(400).json({ error: 'This scholarship package has not opened for entries yet' });
+      return;
+    }
+
+    const entryState = await db.payments.getUserContestEntryState(req.user!.userId, contest._id);
+    if (entryState.unusedPaidTickets > 0 || entryState.inProgressAttempt) {
+      res.json({
+        alreadyPaid: true,
+        payment: entryState.activePaidPayment,
+      });
+      return;
+    }
+
+    const paidResult = await payContestUsingBonusAndWallet({
+      userIdOrUid: req.user!.userId,
+      contestId: contest._id,
+      useWithdrawableToo: Boolean(parsed.data.useWithdrawableToo),
+    });
+
+    await db.contests.incrementEnrolled(contest._id);
+
+    // Only distribute upline referral commission on the withdrawable-cash portion (never on free check-in bonus coins)
+    if (paidResult.withdrawableUsedInr > 0) {
+      await distributeReferralRewardsForPayment({
+        userId: req.user!.userId,
+        contestId: contest._id,
+        contestTitle: contest.title,
+        orderId: paidResult.orderId,
+        amountInr: Math.round(paidResult.withdrawableUsedInr),
+      }).catch((err) => {
+        console.warn('[Referral] Commission distribution failed on wallet payment:', err);
+      });
+    }
+
+    const payment = await db.payments.findByOrderId(paidResult.orderId);
+
+    realtimeHub.broadcast('payment:updated', {
+      userId: req.user!.userId,
+      contestId: contest._id,
+      status: 'paid',
+      orderId: paidResult.orderId,
+    });
+    realtimeHub.broadcast('contest:enrolled', {
+      contestId: contest._id,
+      contestTitle: contest.title,
+    });
+
+    res.status(201).json({
+      alreadyPaid: false,
+      payment,
+      bonusUsedInr: paidResult.bonusUsedInr,
+      withdrawableUsedInr: paidResult.withdrawableUsedInr,
+      bonusBalanceInr: paidResult.bonusBalanceInr,
+      walletBalanceInr: paidResult.walletBalanceInr,
+    });
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'Unable to process wallet entry payment',
+    });
   }
 });
 
