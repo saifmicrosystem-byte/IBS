@@ -2,18 +2,67 @@ import crypto from 'crypto';
 import { and, desc, eq, gte, inArray, ne, sql } from 'drizzle-orm';
 import { pgDb } from '../../src/db/index.ts';
 import {
+  giftClaims,
   payments,
   referralCommissions,
   referralSettings,
   users,
   withdrawalRequests,
   type RankRewardTierRecord,
+  type StudentGiftTierRecord,
 } from '../../src/db/schema.ts';
 import { getReferralLevelTitle } from '../../src/lib/referralLevels.ts';
 
 export const DEFAULT_LEVEL_PERCENTS = [5, 7, 10];
 export const DEFAULT_SPONSOR_PERCENT = 5;
 export const DEFAULT_INCOME_SHARE_PERCENTS = [6, 6, 6];
+
+export const DEFAULT_STUDENT_REWARD_PKG30_INR = 5;
+export const DEFAULT_STUDENT_REWARD_PKG50_INR = 8;
+export const DEFAULT_STUDENT_REWARD_PKG100_INR = 15;
+
+export const DEFAULT_STUDENT_GIFT_CATALOG: StudentGiftTierRecord[] = [
+  {
+    id: 'gift_exam_pass',
+    title: 'Free ₹50 Exam Pass / Topper E-Notes',
+    description: 'Instant digital pass for ₹50 Gold Scholarship Contest or Topper E-Notes PDF',
+    costInr: 50,
+    badge: 'Digital',
+    enabled: true,
+  },
+  {
+    id: 'gift_study_kit',
+    title: 'IBS Branded Diary & Pen Study Kit',
+    description: 'Official IBS A5 hardcover study diary and smooth gel pen combo',
+    costInr: 150,
+    badge: 'Kit',
+    enabled: true,
+  },
+  {
+    id: 'gift_desk_lamp',
+    title: 'LED Study Desk Lamp / Prep Book Pack',
+    description: 'Rechargeable eye-care study lamp or Class 7–12 exam prep book set',
+    costInr: 350,
+    badge: 'Study',
+    enabled: true,
+  },
+  {
+    id: 'gift_backpack',
+    title: 'Premium College Backpack / Neckband',
+    description: 'Durable student laptop backpack or wireless audio neckband',
+    costInr: 700,
+    badge: 'Gear',
+    enabled: true,
+  },
+  {
+    id: 'gift_smartwatch',
+    title: 'Student Smartwatch / Bluetooth Headphones',
+    description: 'Smart fitness watch or over-ear wireless Bluetooth headphones',
+    costInr: 1500,
+    badge: 'Mega',
+    enabled: true,
+  },
+];
 
 let schemaReadyPromise: Promise<void> | null = null;
 
@@ -30,20 +79,76 @@ async function ensureReferralSchemaReady(): Promise<void> {
             'sponsor_percent_bps',
             'income_share_enabled',
             'income_share_max_levels',
-            'income_share_percents'
+            'income_share_percents',
+            'student_referral_enabled',
+            'student_reward_pkg30_paise',
+            'student_reward_pkg50_paise',
+            'student_reward_pkg100_paise',
+            'student_gifts_enabled',
+            'student_gift_catalog'
           );
       `);
-      if ((existingCols.rows?.length ?? 0) >= 5) {
-        return;
+      const colNames = new Set(
+        (existingCols.rows || []).map((r) => String((r as { column_name?: string }).column_name || ''))
+      );
+      const hadGiftCol = colNames.has('student_gift_catalog');
+
+      if (colNames.size < 11) {
+        await pgDb.execute(sql`
+          ALTER TABLE referral_settings
+            ADD COLUMN IF NOT EXISTS sponsor_enabled boolean NOT NULL DEFAULT true,
+            ADD COLUMN IF NOT EXISTS sponsor_percent_bps integer NOT NULL DEFAULT 500,
+            ADD COLUMN IF NOT EXISTS income_share_enabled boolean NOT NULL DEFAULT true,
+            ADD COLUMN IF NOT EXISTS income_share_max_levels integer NOT NULL DEFAULT 3,
+            ADD COLUMN IF NOT EXISTS income_share_percents jsonb NOT NULL DEFAULT '[6, 6, 6]'::jsonb,
+            ADD COLUMN IF NOT EXISTS student_referral_enabled boolean NOT NULL DEFAULT true,
+            ADD COLUMN IF NOT EXISTS student_reward_pkg30_paise integer NOT NULL DEFAULT 500,
+            ADD COLUMN IF NOT EXISTS student_reward_pkg50_paise integer NOT NULL DEFAULT 800,
+            ADD COLUMN IF NOT EXISTS student_reward_pkg100_paise integer NOT NULL DEFAULT 1500,
+            ADD COLUMN IF NOT EXISTS student_gifts_enabled boolean NOT NULL DEFAULT true,
+            ADD COLUMN IF NOT EXISTS student_gift_catalog jsonb NOT NULL DEFAULT '[]'::jsonb;
+        `);
       }
-      await pgDb.execute(sql`
-        ALTER TABLE referral_settings
-          ADD COLUMN IF NOT EXISTS sponsor_enabled boolean NOT NULL DEFAULT true,
-          ADD COLUMN IF NOT EXISTS sponsor_percent_bps integer NOT NULL DEFAULT 500,
-          ADD COLUMN IF NOT EXISTS income_share_enabled boolean NOT NULL DEFAULT true,
-          ADD COLUMN IF NOT EXISTS income_share_max_levels integer NOT NULL DEFAULT 3,
-          ADD COLUMN IF NOT EXISTS income_share_percents jsonb NOT NULL DEFAULT '[6, 6, 6]'::jsonb;
+
+      if (!hadGiftCol) {
+        const defaultCatalogJson = JSON.stringify(DEFAULT_STUDENT_GIFT_CATALOG);
+        await pgDb.execute(sql`
+          UPDATE referral_settings
+          SET student_gift_catalog = ${defaultCatalogJson}::jsonb
+          WHERE student_gift_catalog = '[]'::jsonb OR student_gift_catalog IS NULL;
+        `);
+      }
+
+      const existingGiftTable = await pgDb.execute(sql`
+        SELECT 1
+        FROM information_schema.tables
+        WHERE table_schema = 'public'
+          AND table_name = 'gift_claims'
+        LIMIT 1;
       `);
+
+      if ((existingGiftTable.rows || []).length === 0) {
+        await pgDb.execute(sql`
+          CREATE TABLE IF NOT EXISTS gift_claims (
+            id serial PRIMARY KEY,
+            user_id integer NOT NULL,
+            user_name text NOT NULL,
+            user_email text NOT NULL,
+            gift_id text NOT NULL,
+            gift_title text NOT NULL,
+            cost_paise integer NOT NULL,
+            recipient_name text NOT NULL,
+            phone text NOT NULL,
+            delivery_address text NOT NULL,
+            status text NOT NULL DEFAULT 'pending',
+            dispatch_ref text NOT NULL DEFAULT '',
+            admin_note text NOT NULL DEFAULT '',
+            reviewed_by text NOT NULL DEFAULT '',
+            created_at timestamp NOT NULL DEFAULT now(),
+            reviewed_at timestamp
+          );
+        `);
+      }
     })().catch((err) => {
       schemaReadyPromise = null;
       throw err;
@@ -158,47 +263,88 @@ export async function ensureUserReferralCode(userId: number): Promise<string> {
   return updated?.referralCode || code;
 }
 
+export type AccountTier = 'none' | 'student' | 'associate';
+export const STUDENT_UNLOCK_MIN_PACKAGE_PAISE = 3000; // ₹30
 export const REFERRAL_UNLOCK_MIN_PACKAGE_INR = 100;
+export const ASSOCIATE_UNLOCK_MIN_PACKAGE_PAISE = 10000; // ₹100
 
-export async function hasUnlocked100PackageReferral(user: {
+export async function getUserAccountTier(user: {
   id: number;
   uid?: string | null;
-}): Promise<boolean> {
+}): Promise<AccountTier> {
   const userKeys = Array.from(
     new Set([String(user.id), user.uid || ''].filter((k) => k.length > 0))
   );
-  if (userKeys.length === 0) return false;
+  if (userKeys.length === 0) return 'none';
 
   const rows = await pgDb
-    .select({ id: payments.id })
+    .select({
+      maxValuePaise: sql<number>`coalesce(max(${payments.amountInr} * 100 + coalesce(${payments.bonusUsedPaise}, 0)), 0)::bigint`,
+    })
     .from(payments)
     .where(
       and(
         inArray(payments.userId, userKeys),
         eq(payments.status, 'paid'),
-        gte(payments.amountInr, REFERRAL_UNLOCK_MIN_PACKAGE_INR),
         ne(payments.gateway, 'free_test')
       )
-    )
-    .limit(1);
+    );
 
-  return rows.length > 0;
+  const maxPaise = Number(rows[0]?.maxValuePaise || 0);
+  if (maxPaise >= ASSOCIATE_UNLOCK_MIN_PACKAGE_PAISE) return 'associate';
+  if (maxPaise >= STUDENT_UNLOCK_MIN_PACKAGE_PAISE) return 'student';
+  return 'none';
+}
+
+export async function getAllUserAccountTiersMap(): Promise<Map<string, AccountTier>> {
+  const rows = await pgDb
+    .select({
+      userId: payments.userId,
+      maxValuePaise: sql<number>`coalesce(max(${payments.amountInr} * 100 + coalesce(${payments.bonusUsedPaise}, 0)), 0)::bigint`,
+    })
+    .from(payments)
+    .where(and(eq(payments.status, 'paid'), ne(payments.gateway, 'free_test')))
+    .groupBy(payments.userId);
+
+  const map = new Map<string, AccountTier>();
+  for (const r of rows) {
+    const val = Number(r.maxValuePaise || 0);
+    const tier: AccountTier =
+      val >= ASSOCIATE_UNLOCK_MIN_PACKAGE_PAISE
+        ? 'associate'
+        : val >= STUDENT_UNLOCK_MIN_PACKAGE_PAISE
+        ? 'student'
+        : 'none';
+    const prev = map.get(r.userId);
+    if (!prev || prev === 'none' || (prev === 'student' && tier === 'associate')) {
+      map.set(r.userId, tier);
+    }
+  }
+  return map;
+}
+
+export async function hasUnlocked100PackageReferral(user: {
+  id: number;
+  uid?: string | null;
+}): Promise<boolean> {
+  return (await getUserAccountTier(user)) === 'associate';
 }
 
 export async function getUserReferralAccess(userIdOrUid: string): Promise<{
   unlocked: boolean;
+  accountTier: AccountTier;
   referralCode: string;
 }> {
   const user = await resolveNumericUser(userIdOrUid);
   if (!user) {
-    return { unlocked: false, referralCode: '' };
+    return { unlocked: false, accountTier: 'none', referralCode: '' };
   }
-  const unlocked = await hasUnlocked100PackageReferral(user);
-  if (!unlocked) {
-    return { unlocked: false, referralCode: '' };
+  const accountTier = await getUserAccountTier(user);
+  if (accountTier === 'none') {
+    return { unlocked: false, accountTier: 'none', referralCode: '' };
   }
   const referralCode = await ensureUserReferralCode(user.id);
-  return { unlocked: true, referralCode };
+  return { unlocked: true, accountTier, referralCode };
 }
 
 export interface FormattedReferralSettings {
@@ -213,6 +359,12 @@ export interface FormattedReferralSettings {
   incomeSharePercents: number[];
   rankRewardsEnabled: boolean;
   rankTiers: RankRewardTierRecord[];
+  studentReferralEnabled: boolean;
+  studentRewardPkg30Inr: number;
+  studentRewardPkg50Inr: number;
+  studentRewardPkg100Inr: number;
+  studentGiftsEnabled: boolean;
+  studentGiftCatalog: StudentGiftTierRecord[];
 }
 
 function normalizePercentArray(raw: unknown, count: number, fallbackList: number[], defaultTail: number): number[] {
@@ -230,6 +382,10 @@ function formatReferralSettings(row: typeof referralSettings.$inferSelect): Form
   const maxLevels = Math.max(1, Math.min(50, Number(row.maxLevels) || 3));
   const incomeShareMaxLevels = Math.max(1, Math.min(50, Number(row.incomeShareMaxLevels) || 3));
   const rawSponsorBps = Number.isFinite(Number(row.sponsorPercentBps)) ? Number(row.sponsorPercentBps) : 500;
+  const pkg30Paise = Number.isFinite(Number(row.studentRewardPkg30Paise)) ? Number(row.studentRewardPkg30Paise) : 500;
+  const pkg50Paise = Number.isFinite(Number(row.studentRewardPkg50Paise)) ? Number(row.studentRewardPkg50Paise) : 800;
+  const pkg100Paise = Number.isFinite(Number(row.studentRewardPkg100Paise)) ? Number(row.studentRewardPkg100Paise) : 1500;
+
   return {
     id: row.id,
     enabled: Boolean(row.enabled),
@@ -247,6 +403,14 @@ function formatReferralSettings(row: typeof referralSettings.$inferSelect): Form
     ),
     rankRewardsEnabled: Boolean(row.rankRewardsEnabled),
     rankTiers: Array.isArray(row.rankTiers) ? row.rankTiers : DEFAULT_RANK_TIERS,
+    studentReferralEnabled: row.studentReferralEnabled !== false,
+    studentRewardPkg30Inr: Math.max(0, Number((pkg30Paise / 100).toFixed(2))),
+    studentRewardPkg50Inr: Math.max(0, Number((pkg50Paise / 100).toFixed(2))),
+    studentRewardPkg100Inr: Math.max(0, Number((pkg100Paise / 100).toFixed(2))),
+    studentGiftsEnabled: row.studentGiftsEnabled !== false,
+    studentGiftCatalog: Array.isArray(row.studentGiftCatalog)
+      ? row.studentGiftCatalog
+      : DEFAULT_STUDENT_GIFT_CATALOG,
   };
 }
 
@@ -269,6 +433,12 @@ export async function getOrCreateReferralSettings(): Promise<FormattedReferralSe
       incomeSharePercents: DEFAULT_INCOME_SHARE_PERCENTS,
       rankRewardsEnabled: true,
       rankTiers: DEFAULT_RANK_TIERS,
+      studentReferralEnabled: true,
+      studentRewardPkg30Paise: DEFAULT_STUDENT_REWARD_PKG30_INR * 100,
+      studentRewardPkg50Paise: DEFAULT_STUDENT_REWARD_PKG50_INR * 100,
+      studentRewardPkg100Paise: DEFAULT_STUDENT_REWARD_PKG100_INR * 100,
+      studentGiftsEnabled: true,
+      studentGiftCatalog: DEFAULT_STUDENT_GIFT_CATALOG,
     })
     .returning();
   return formatReferralSettings(inserted);
@@ -285,6 +455,12 @@ export async function updateReferralSettings(input: {
   incomeSharePercents?: number[];
   rankRewardsEnabled: boolean;
   rankTiers: RankRewardTierRecord[];
+  studentReferralEnabled?: boolean;
+  studentRewardPkg30Inr?: number;
+  studentRewardPkg50Inr?: number;
+  studentRewardPkg100Inr?: number;
+  studentGiftsEnabled?: boolean;
+  studentGiftCatalog?: StudentGiftTierRecord[];
 }): Promise<FormattedReferralSettings> {
   const current = await getOrCreateReferralSettings();
   const maxLevels = Math.max(1, Math.min(50, Math.round(input.maxLevels)));
@@ -339,6 +515,35 @@ export async function updateReferralSettings(input: {
       enabled: Boolean(t.enabled),
     }));
 
+  const studentReferralEnabled =
+    input.studentReferralEnabled !== undefined ? Boolean(input.studentReferralEnabled) : current.studentReferralEnabled;
+  const studentRewardPkg30Paise = Math.max(
+    0,
+    Math.min(50000, Math.round((Number(input.studentRewardPkg30Inr ?? current.studentRewardPkg30Inr) || 0) * 100))
+  );
+  const studentRewardPkg50Paise = Math.max(
+    0,
+    Math.min(50000, Math.round((Number(input.studentRewardPkg50Inr ?? current.studentRewardPkg50Inr) || 0) * 100))
+  );
+  const studentRewardPkg100Paise = Math.max(
+    0,
+    Math.min(50000, Math.round((Number(input.studentRewardPkg100Inr ?? current.studentRewardPkg100Inr) || 0) * 100))
+  );
+
+  const studentGiftsEnabled =
+    input.studentGiftsEnabled !== undefined ? Boolean(input.studentGiftsEnabled) : current.studentGiftsEnabled;
+  const rawGifts = Array.isArray(input.studentGiftCatalog)
+    ? input.studentGiftCatalog
+    : current.studentGiftCatalog;
+  const cleanGifts: StudentGiftTierRecord[] = rawGifts.slice(0, 50).map((g, idx) => ({
+    id: (g.id || `gift_${idx + 1}`).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40) || `gift_${idx + 1}`,
+    title: String(g.title || `Student Gift ${idx + 1}`).trim().slice(0, 80),
+    description: String(g.description || '').trim().slice(0, 200),
+    costInr: Math.max(1, Math.min(1000000, Math.round(Number(g.costInr) || 50))),
+    badge: String(g.badge || 'Gift').trim().slice(0, 24),
+    enabled: Boolean(g.enabled),
+  }));
+
   const [updated] = await pgDb
     .update(referralSettings)
     .set({
@@ -352,6 +557,12 @@ export async function updateReferralSettings(input: {
       incomeSharePercents: normalizedIncomeSharePercents,
       rankRewardsEnabled: Boolean(input.rankRewardsEnabled),
       rankTiers: cleanTiers,
+      studentReferralEnabled,
+      studentRewardPkg30Paise,
+      studentRewardPkg50Paise,
+      studentRewardPkg100Paise,
+      studentGiftsEnabled,
+      studentGiftCatalog: cleanGifts,
       updatedAt: new Date(),
     })
     .where(eq(referralSettings.id, current.id))
@@ -404,11 +615,11 @@ export async function bindReferralByCode(
     return { bound: false, reason: 'You cannot refer your own account' };
   }
 
-  const sponsorUnlocked = await hasUnlocked100PackageReferral(sponsor);
-  if (!sponsorUnlocked) {
+  const sponsorTier = await getUserAccountTier(sponsor);
+  if (sponsorTier === 'none') {
     return {
       bound: false,
-      reason: 'This referral code is not active yet. Only ₹100 package members can refer others.',
+      reason: 'This referral code is not active yet. Purchase any package (₹30, ₹50, or ₹100) to activate referrals.',
     };
   }
 
@@ -544,6 +755,17 @@ function measureUserTeam(
   };
 }
 
+function resolveTierFromMap(
+  user: { id: number; uid?: string | null },
+  tierMap: Map<string, AccountTier>
+): AccountTier {
+  const byId = tierMap.get(String(user.id)) || 'none';
+  const byUid = user.uid ? tierMap.get(user.uid) || 'none' : 'none';
+  if (byId === 'associate' || byUid === 'associate') return 'associate';
+  if (byId === 'student' || byUid === 'student') return 'student';
+  return 'none';
+}
+
 export async function distributeIncomeShareForEarning(params: {
   sourceTxKey: string;
   earnerUserId: number;
@@ -593,11 +815,15 @@ export async function distributeIncomeShareForEarning(params: {
     return { creditsIssued: 0, totalDistributedPaise: 0 };
   }
 
+  const tiersMap = await getAllUserAccountTiersMap();
   let creditsIssued = 0;
   let totalDistributedPaise = 0;
 
   await pgDb.transaction(async (tx) => {
     for (const node of uplineChain) {
+      // Only Official Associates (₹100 package) earn cash Team Income Share
+      if (resolveTierFromMap(node.user, tiersMap) !== 'associate') continue;
+
       const pct = Number(settings.incomeSharePercents[node.level - 1] ?? 0);
       if (!Number.isFinite(pct) || pct <= 0) continue;
 
@@ -647,12 +873,18 @@ export async function evaluateRankRewardsForAncestors(ancestorIds: number[]): Pr
   const settings = await getOrCreateReferralSettings();
   if (!settings.rankRewardsEnabled || settings.rankTiers.length === 0) return;
 
-  const { usersById, childrenByParent, paidByUserKey } = await computeDownlineMetricsMap();
+  const [{ usersById, childrenByParent, paidByUserKey }, tiersMap] = await Promise.all([
+    computeDownlineMetricsMap(),
+    getAllUserAccountTiersMap(),
+  ]);
   const sortedTiers = [...settings.rankTiers].filter((t) => t.enabled);
 
   for (const ancestorId of ancestorIds) {
     const ancestor = usersById.get(ancestorId);
     if (!ancestor) continue;
+
+    // Only Official Associates (₹100 package) earn cash Rank Milestone Rewards
+    if (resolveTierFromMap(ancestor, tiersMap) !== 'associate') continue;
 
     const metrics = measureUserTeam(ancestorId, usersById, childrenByParent, paidByUserKey, 60);
     const teamPaidInr = Math.floor(metrics.teamPaidVolumePaise / 100);
@@ -739,6 +971,7 @@ export async function distributeReferralRewardsForPayment(payment: {
   contestTitle: string;
   orderId: string;
   amountInr: number;
+  packageFeeInr?: number;
 }): Promise<void> {
   if (!payment || payment.amountInr <= 0) return;
 
@@ -747,6 +980,7 @@ export async function distributeReferralRewardsForPayment(payment: {
 
   const settings = await getOrCreateReferralSettings();
   const baseAmountPaise = Math.round(payment.amountInr * 100);
+  const effectivePackageFeeInr = Math.max(payment.packageFeeInr ?? 0, payment.amountInr);
 
   // Collect upline chain (guarded against cycles)
   const uplineChain: Array<{ level: number; user: typeof users.$inferSelect }> = [];
@@ -771,6 +1005,7 @@ export async function distributeReferralRewardsForPayment(payment: {
 
   if (uplineChain.length === 0) return;
 
+  const tiersMap = await getAllUserAccountTiersMap();
   const creditedForIncomeShare: Array<{
     txKey: string;
     earnerUserId: number;
@@ -780,59 +1015,110 @@ export async function distributeReferralRewardsForPayment(payment: {
   }> = [];
 
   await pgDb.transaction(async (tx) => {
-    // 1. Direct Sponsor Income (e.g. 5% to immediate sponsor)
-    if (settings.sponsorEnabled && settings.sponsorPercent > 0 && uplineChain[0]) {
-      const directSponsor = uplineChain[0].user;
-      const sponsorPct = settings.sponsorPercent;
-      const sponsorBps = Math.round(sponsorPct * 100);
-      const sponsorPaise = Math.round((baseAmountPaise * sponsorBps) / 10000);
-      if (sponsorPaise > 0) {
-        const sponsorTxKey = `sponsor_${payment.orderId}`;
-        const insertedSponsor = await tx
-          .insert(referralCommissions)
-          .values({
-            txKey: sponsorTxKey,
-            beneficiaryUserId: directSponsor.id,
-            beneficiaryName: directSponsor.name,
-            sourceUserId: payer.id,
-            sourceUserName: payer.name,
-            contestId: payment.contestId,
-            contestTitle: payment.contestTitle,
-            paymentOrderId: payment.orderId,
-            entryType: 'sponsor_income',
-            level: 1,
-            percentBps: sponsorBps,
-            baseAmountPaise,
-            amountPaise: sponsorPaise,
-            note: `Sponsor Income (${sponsorPct}%) on ${payer.name}'s ₹${payment.amountInr} quiz entry`,
-          })
-          .onConflictDoNothing({ target: referralCommissions.txKey })
-          .returning({ id: referralCommissions.id });
+    const directNode = uplineChain[0];
+    if (directNode) {
+      const directSponsor = directNode.user;
+      const directTier = resolveTierFromMap(directSponsor, tiersMap);
 
-        if (insertedSponsor.length > 0) {
-          await tx
-            .update(users)
-            .set({
-              walletBalancePaise: sql`${users.walletBalancePaise} + ${sponsorPaise}`,
-              totalReferralEarnedPaise: sql`${users.totalReferralEarnedPaise} + ${sponsorPaise}`,
+      if (directTier === 'associate') {
+        // 1A. Official Associate (₹100) Direct Sponsor Cash Income -> walletBalancePaise
+        if (settings.sponsorEnabled && settings.sponsorPercent > 0) {
+          const sponsorPct = settings.sponsorPercent;
+          const sponsorBps = Math.round(sponsorPct * 100);
+          const sponsorPaise = Math.round((baseAmountPaise * sponsorBps) / 10000);
+          if (sponsorPaise > 0) {
+            const sponsorTxKey = `sponsor_${payment.orderId}`;
+            const insertedSponsor = await tx
+              .insert(referralCommissions)
+              .values({
+                txKey: sponsorTxKey,
+                beneficiaryUserId: directSponsor.id,
+                beneficiaryName: directSponsor.name,
+                sourceUserId: payer.id,
+                sourceUserName: payer.name,
+                contestId: payment.contestId,
+                contestTitle: payment.contestTitle,
+                paymentOrderId: payment.orderId,
+                entryType: 'sponsor_income',
+                level: 1,
+                percentBps: sponsorBps,
+                baseAmountPaise,
+                amountPaise: sponsorPaise,
+                note: `Sponsor Income (${sponsorPct}%) on ${payer.name}'s ₹${payment.amountInr} quiz entry`,
+              })
+              .onConflictDoNothing({ target: referralCommissions.txKey })
+              .returning({ id: referralCommissions.id });
+
+            if (insertedSponsor.length > 0) {
+              await tx
+                .update(users)
+                .set({
+                  walletBalancePaise: sql`${users.walletBalancePaise} + ${sponsorPaise}`,
+                  totalReferralEarnedPaise: sql`${users.totalReferralEarnedPaise} + ${sponsorPaise}`,
+                })
+                .where(eq(users.id, directSponsor.id));
+
+              creditedForIncomeShare.push({
+                txKey: sponsorTxKey,
+                earnerUserId: directSponsor.id,
+                earnerName: directSponsor.name,
+                amountPaise: sponsorPaise,
+                contestTitle: payment.contestTitle,
+              });
+            }
+          }
+        }
+      } else if (directTier === 'student' && settings.studentReferralEnabled) {
+        // 1B. Student Referrer (₹30 / ₹50) Fixed Reward Coins -> bonusBalancePaise (Re-Entry & Gifts ONLY)
+        const rewardInr =
+          effectivePackageFeeInr >= 80
+            ? settings.studentRewardPkg100Inr
+            : effectivePackageFeeInr >= 40
+            ? settings.studentRewardPkg50Inr
+            : settings.studentRewardPkg30Inr;
+        const rewardPaise = Math.round(rewardInr * 100);
+
+        if (rewardPaise > 0) {
+          const studentTxKey = `stu_ref_${payment.orderId}`;
+          const insertedStu = await tx
+            .insert(referralCommissions)
+            .values({
+              txKey: studentTxKey,
+              beneficiaryUserId: directSponsor.id,
+              beneficiaryName: directSponsor.name,
+              sourceUserId: payer.id,
+              sourceUserName: payer.name,
+              contestId: payment.contestId,
+              contestTitle: payment.contestTitle,
+              paymentOrderId: payment.orderId,
+              entryType: 'student_referral_reward',
+              level: 1,
+              percentBps: 0,
+              baseAmountPaise,
+              amountPaise: rewardPaise,
+              note: `Student Referral Reward (+₹${rewardInr.toFixed(0)} Bonus Coins for Re-Entry & Gifts) on ${payer.name}'s ₹${effectivePackageFeeInr} package`,
             })
-            .where(eq(users.id, directSponsor.id));
+            .onConflictDoNothing({ target: referralCommissions.txKey })
+            .returning({ id: referralCommissions.id });
 
-          creditedForIncomeShare.push({
-            txKey: sponsorTxKey,
-            earnerUserId: directSponsor.id,
-            earnerName: directSponsor.name,
-            amountPaise: sponsorPaise,
-            contestTitle: payment.contestTitle,
-          });
+          if (insertedStu.length > 0) {
+            await tx
+              .update(users)
+              .set({
+                bonusBalancePaise: sql`${users.bonusBalancePaise} + ${rewardPaise}`,
+              })
+              .where(eq(users.id, directSponsor.id));
+          }
         }
       }
     }
 
-    // 2. Multi-Level Ambassador Commissions (Level 1: 5%, Level 2: 7%, Level 3: 10%, etc.)
+    // 2. Multi-Level Associate Commissions (Official Associates ₹100 ONLY)
     if (settings.enabled) {
       for (const node of uplineChain) {
         if (node.level > settings.maxLevels) break;
+        if (resolveTierFromMap(node.user, tiersMap) !== 'associate') continue;
+
         const pct = Number(settings.levelPercents[node.level - 1] ?? 0);
         if (!Number.isFinite(pct) || pct <= 0) continue;
 
@@ -883,7 +1169,7 @@ export async function distributeReferralRewardsForPayment(payment: {
     }
   });
 
-  // 3. Distribute 3-Level Team Income Share (e.g. 6% x 3 levels) on each member's earned income
+  // 3. Distribute 3-Level Team Income Share (Official Associates ONLY) on each member's cash income
   for (const item of creditedForIncomeShare) {
     await distributeIncomeShareForEarning({
       sourceTxKey: item.txKey,
@@ -904,7 +1190,11 @@ export async function getUserReferralDashboard(userIdOrUid: string) {
     throw new Error('User not found');
   }
 
-  const referralUnlocked = await hasUnlocked100PackageReferral(user);
+  const accountTier = await getUserAccountTier(user);
+  const referralUnlocked = accountTier !== 'none';
+  const isAssociate = accountTier === 'associate';
+  const isStudentTier = accountTier === 'student';
+  const canWithdraw = isAssociate;
   const referralCode = referralUnlocked ? await ensureUserReferralCode(user.id) : '';
   const settings = await getOrCreateReferralSettings();
   const { usersById, childrenByParent, paidByUserKey } = await computeDownlineMetricsMap();
@@ -978,18 +1268,22 @@ export async function getUserReferralDashboard(userIdOrUid: string) {
   const rankRoadmap = settings.rankTiers.map((tier) => ({
     ...tier,
     unlocked:
-      unlockedRankKeys.has(tier.title) ||
-      (metrics.directs >= tier.minDirects &&
-        metrics.teamSize >= tier.minTeamSize &&
-        teamPaidVolumeInr >= tier.minPaidVolumeInr),
+      isAssociate &&
+      (unlockedRankKeys.has(tier.title) ||
+        (metrics.directs >= tier.minDirects &&
+          metrics.teamSize >= tier.minTeamSize &&
+          teamPaidVolumeInr >= tier.minPaidVolumeInr)),
   }));
 
-  const userWithdrawals = await pgDb
-    .select()
-    .from(withdrawalRequests)
-    .where(eq(withdrawalRequests.userId, user.id))
-    .orderBy(desc(withdrawalRequests.createdAt))
-    .limit(30);
+  const [userWithdrawals, userGiftClaims] = await Promise.all([
+    pgDb
+      .select()
+      .from(withdrawalRequests)
+      .where(eq(withdrawalRequests.userId, user.id))
+      .orderBy(desc(withdrawalRequests.createdAt))
+      .limit(30),
+    listUserGiftClaims(String(user.id)),
+  ]);
 
   const istNow = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Kolkata',
@@ -1024,7 +1318,23 @@ export async function getUserReferralDashboard(userIdOrUid: string) {
       )
     );
 
+  const [studentRewardTotalsRow] = await pgDb
+    .select({
+      totalPaise: sql<number>`coalesce(sum(${referralCommissions.amountPaise}), 0)::bigint`,
+    })
+    .from(referralCommissions)
+    .where(
+      and(
+        eq(referralCommissions.beneficiaryUserId, user.id),
+        eq(referralCommissions.entryType, 'student_referral_reward')
+      )
+    );
+
   return {
+    accountTier,
+    isAssociate,
+    isStudentTier,
+    canWithdraw,
     referralUnlocked,
     referralCode,
     walletBalanceInr: Number((user.walletBalancePaise / 100).toFixed(2)),
@@ -1032,6 +1342,7 @@ export async function getUserReferralDashboard(userIdOrUid: string) {
     checkinDaysCount: user.checkinDaysCount ?? 0,
     totalReferralEarnedInr: Number((user.totalReferralEarnedPaise / 100).toFixed(2)),
     totalRankRewardInr: Number((user.totalRankRewardPaise / 100).toFixed(2)),
+    totalStudentRewardEarnedInr: Number(((Number(studentRewardTotalsRow?.totalPaise) || 0) / 100).toFixed(2)),
     thisMonthEarningInr: Number(((Number(monthlyPrimaryRow?.totalPaise) || 0) / 100).toFixed(2)),
     totalIncomeShareEarnedInr: Number(((Number(incomeShareTotalsRow?.totalPaise) || 0) / 100).toFixed(2)),
     currentRankTitle: user.currentRankTitle || 'Member',
@@ -1050,7 +1361,16 @@ export async function getUserReferralDashboard(userIdOrUid: string) {
       incomeShareMaxLevels: settings.incomeShareMaxLevels,
       incomeSharePercents: settings.incomeSharePercents,
       rankRewardsEnabled: settings.rankRewardsEnabled,
+      studentReferralEnabled: settings.studentReferralEnabled,
+      studentRewardPkg30Inr: settings.studentRewardPkg30Inr,
+      studentRewardPkg50Inr: settings.studentRewardPkg50Inr,
+      studentRewardPkg100Inr: settings.studentRewardPkg100Inr,
+      studentGiftsEnabled: settings.studentGiftsEnabled,
     },
+    studentGifts: settings.studentGiftsEnabled
+      ? settings.studentGiftCatalog.filter((g) => g.enabled)
+      : [],
+    giftClaims: userGiftClaims,
     teamByLevel,
     rankRoadmap,
     withdrawals: userWithdrawals.map(mapWithdrawalRow),
@@ -1072,7 +1392,11 @@ export async function getUserReferralDashboard(userIdOrUid: string) {
 
 export async function getAdminReferralOverview() {
   const settings = await getOrCreateReferralSettings();
-  const { usersById, childrenByParent, paidByUserKey } = await computeDownlineMetricsMap();
+  const [{ usersById, childrenByParent, paidByUserKey }, tiersMap, allGiftClaims] = await Promise.all([
+    computeDownlineMetricsMap(),
+    getAllUserAccountTiersMap(),
+    listAllGiftClaims(),
+  ]);
 
   const allLedger = await pgDb
     .select()
@@ -1086,6 +1410,7 @@ export async function getAdminReferralOverview() {
       totalIncomeSharePaise: sql<number>`coalesce(sum(case when ${referralCommissions.entryType} = 'income_override' then ${referralCommissions.amountPaise} else 0 end), 0)::bigint`,
       totalRankPaise: sql<number>`coalesce(sum(case when ${referralCommissions.entryType} = 'rank_reward' then ${referralCommissions.amountPaise} else 0 end), 0)::bigint`,
       totalAdjustmentPaise: sql<number>`coalesce(sum(case when ${referralCommissions.entryType} = 'admin_adjustment' then ${referralCommissions.amountPaise} else 0 end), 0)::bigint`,
+      totalStudentRewardPaise: sql<number>`coalesce(sum(case when ${referralCommissions.entryType} = 'student_referral_reward' then ${referralCommissions.amountPaise} else 0 end), 0)::bigint`,
     })
     .from(referralCommissions);
 
@@ -1097,12 +1422,14 @@ export async function getAdminReferralOverview() {
         userId: String(u.id),
         name: u.name,
         email: u.email,
+        accountTier: resolveTierFromMap(u, tiersMap),
         referralCode: u.referralCode || '',
         currentRankTitle: u.currentRankTitle || 'Member',
         directs: m.directs,
         teamSize: m.teamSize,
         teamPaidInr: Math.round(m.teamPaidVolumePaise / 100),
         walletBalanceInr: Number((u.walletBalancePaise / 100).toFixed(2)),
+        bonusBalanceInr: Number(((u.bonusBalancePaise ?? 0) / 100).toFixed(2)),
         totalEarnedInr: Number(
           ((u.totalReferralEarnedPaise + u.totalRankRewardPaise) / 100).toFixed(2)
         ),
@@ -1123,15 +1450,24 @@ export async function getAdminReferralOverview() {
       incomeSharePercents: settings.incomeSharePercents,
       rankRewardsEnabled: settings.rankRewardsEnabled,
       rankTiers: settings.rankTiers,
+      studentReferralEnabled: settings.studentReferralEnabled,
+      studentRewardPkg30Inr: settings.studentRewardPkg30Inr,
+      studentRewardPkg50Inr: settings.studentRewardPkg50Inr,
+      studentRewardPkg100Inr: settings.studentRewardPkg100Inr,
+      studentGiftsEnabled: settings.studentGiftsEnabled,
+      studentGiftCatalog: settings.studentGiftCatalog,
     },
     metrics: {
       totalReferralPaidInr: Number(((Number(totals?.totalReferralPaise) || 0) / 100).toFixed(2)),
       totalIncomeSharePaidInr: Number(((Number(totals?.totalIncomeSharePaise) || 0) / 100).toFixed(2)),
       totalRankPaidInr: Number(((Number(totals?.totalRankPaise) || 0) / 100).toFixed(2)),
       totalAdjustmentInr: Number(((Number(totals?.totalAdjustmentPaise) || 0) / 100).toFixed(2)),
+      totalStudentRewardPaidInr: Number(((Number(totals?.totalStudentRewardPaise) || 0) / 100).toFixed(2)),
+      pendingGiftClaimsCount: allGiftClaims.filter((c) => c.status === 'pending').length,
       referredUsersCount: Array.from(usersById.values()).filter((u) => Boolean(u.referredByUserId)).length,
     },
     leaders,
+    giftClaims: allGiftClaims,
     ledger: allLedger.map((row) => ({
       id: String(row.id),
       beneficiaryName: row.beneficiaryName,
@@ -1311,6 +1647,13 @@ export async function createWithdrawalRequest(params: {
   const user = await resolveNumericUser(params.userIdOrUid);
   if (!user) {
     throw new Error('User account not found');
+  }
+
+  const tier = await getUserAccountTier(user);
+  if (tier !== 'associate') {
+    throw new Error(
+      'Cash withdrawal is unlocked exclusively for Official Associates (₹100 Package). Upgrade to ₹100 to withdraw to UPI or Bank, or use your Reward Coins for contest re-entry & gifts.'
+    );
   }
 
   const amountPaise = Math.round(params.amountInr * 100);
@@ -1498,4 +1841,242 @@ export async function rejectWithdrawalRequest(params: {
 
   return mapWithdrawalRow(updated);
 }
+
+function mapGiftClaimRow(row: typeof giftClaims.$inferSelect) {
+  return {
+    id: String(row.id),
+    userId: String(row.userId),
+    userName: row.userName,
+    userEmail: row.userEmail,
+    giftId: row.giftId,
+    giftTitle: row.giftTitle,
+    costInr: Number((row.costPaise / 100).toFixed(2)),
+    recipientName: row.recipientName,
+    phone: row.phone,
+    deliveryAddress: row.deliveryAddress,
+    status: row.status as 'pending' | 'approved' | 'rejected',
+    dispatchRef: row.dispatchRef || undefined,
+    adminNote: row.adminNote || undefined,
+    reviewedBy: row.reviewedBy || undefined,
+    createdAt: row.createdAt instanceof Date ? row.createdAt.toISOString() : String(row.createdAt),
+    reviewedAt: row.reviewedAt
+      ? row.reviewedAt instanceof Date
+        ? row.reviewedAt.toISOString()
+        : String(row.reviewedAt)
+      : undefined,
+  };
+}
+
+export async function claimStudentGift(params: {
+  userIdOrUid: string;
+  giftId: string;
+  recipientName: string;
+  phone: string;
+  deliveryAddress: string;
+}) {
+  await ensureReferralSchemaReady();
+  const user = await resolveNumericUser(params.userIdOrUid);
+  if (!user) {
+    throw new Error('User account not found');
+  }
+
+  const tier = await getUserAccountTier(user);
+  if (tier === 'none') {
+    throw new Error('Purchase any scholarship package (₹30, ₹50, or ₹100) before claiming referral gifts.');
+  }
+
+  const settings = await getOrCreateReferralSettings();
+  if (!settings.studentGiftsEnabled) {
+    throw new Error('Student gift redemptions are currently paused by Admin.');
+  }
+
+  const gift = settings.studentGiftCatalog.find((g) => g.id === params.giftId && g.enabled);
+  if (!gift) {
+    throw new Error('Selected gift is currently unavailable.');
+  }
+
+  const costPaise = Math.round(gift.costInr * 100);
+  if (!Number.isFinite(costPaise) || costPaise < 100) {
+    throw new Error('Invalid gift cost configured.');
+  }
+
+  const created = await pgDb.transaction(async (tx) => {
+    const [debitedUser] = await tx
+      .update(users)
+      .set({
+        bonusBalancePaise: sql`${users.bonusBalancePaise} - ${costPaise}`,
+      })
+      .where(and(eq(users.id, user.id), gte(users.bonusBalancePaise, costPaise)))
+      .returning({
+        id: users.id,
+        bonusBalancePaise: users.bonusBalancePaise,
+      });
+
+    if (!debitedUser) {
+      throw new Error(`Insufficient Reward & Bonus Coins. You need ₹${gift.costInr} to claim ${gift.title}.`);
+    }
+
+    const [inserted] = await tx
+      .insert(giftClaims)
+      .values({
+        userId: user.id,
+        userName: user.name,
+        userEmail: user.email,
+        giftId: gift.id,
+        giftTitle: gift.title,
+        costPaise,
+        recipientName: params.recipientName.trim(),
+        phone: params.phone.trim(),
+        deliveryAddress: params.deliveryAddress.trim(),
+        status: 'pending',
+      })
+      .returning();
+
+    await tx.insert(referralCommissions).values({
+      txKey: `gift_claim_${inserted.id}`,
+      beneficiaryUserId: user.id,
+      beneficiaryName: user.name,
+      sourceUserId: user.id,
+      sourceUserName: user.name,
+      contestTitle: gift.title,
+      entryType: 'gift_claim',
+      level: 0,
+      percentBps: 0,
+      baseAmountPaise: costPaise,
+      amountPaise: -costPaise,
+      note: `Claimed Student Gift: ${gift.title} (-₹${gift.costInr} Reward Coins · Pending Dispatch)`,
+    });
+
+    return {
+      claim: mapGiftClaimRow(inserted),
+      bonusBalanceInr: Number((debitedUser.bonusBalancePaise / 100).toFixed(2)),
+    };
+  });
+
+  return created;
+}
+
+export async function listUserGiftClaims(userIdOrUid: string) {
+  await ensureReferralSchemaReady();
+  const user = await resolveNumericUser(userIdOrUid);
+  if (!user) return [];
+  const rows = await pgDb
+    .select()
+    .from(giftClaims)
+    .where(eq(giftClaims.userId, user.id))
+    .orderBy(desc(giftClaims.createdAt))
+    .limit(50);
+  return rows.map(mapGiftClaimRow);
+}
+
+export async function listAllGiftClaims() {
+  await ensureReferralSchemaReady();
+  const rows = await pgDb
+    .select()
+    .from(giftClaims)
+    .orderBy(desc(giftClaims.createdAt))
+    .limit(150);
+
+  const priority: Record<string, number> = { pending: 0, approved: 1, rejected: 2 };
+  return rows
+    .map(mapGiftClaimRow)
+    .sort((a, b) => (priority[a.status] ?? 9) - (priority[b.status] ?? 9));
+}
+
+export async function approveGiftClaim(params: {
+  id: string;
+  adminEmail: string;
+  dispatchRef?: string;
+  adminNote?: string;
+}) {
+  await ensureReferralSchemaReady();
+  const numId = Number(params.id);
+  if (!Number.isInteger(numId) || numId <= 0) {
+    throw new Error('Invalid gift claim ID');
+  }
+
+  const [updated] = await pgDb
+    .update(giftClaims)
+    .set({
+      status: 'approved',
+      dispatchRef: (params.dispatchRef || '').trim(),
+      adminNote: (params.adminNote || 'Gift approved & dispatched').trim(),
+      reviewedBy: params.adminEmail,
+      reviewedAt: new Date(),
+    })
+    .where(and(eq(giftClaims.id, numId), eq(giftClaims.status, 'pending')))
+    .returning();
+
+  if (!updated) {
+    throw new Error('Gift claim not found or already processed');
+  }
+
+  return mapGiftClaimRow(updated);
+}
+
+export async function rejectGiftClaim(params: {
+  id: string;
+  adminEmail: string;
+  adminNote?: string;
+}) {
+  await ensureReferralSchemaReady();
+  const numId = Number(params.id);
+  if (!Number.isInteger(numId) || numId <= 0) {
+    throw new Error('Invalid gift claim ID');
+  }
+
+  const reason =
+    (params.adminNote || '').trim() ||
+    'Delivery details could not be verified. Reward Coins refunded to your bonus wallet.';
+
+  const updated = await pgDb.transaction(async (tx) => {
+    const [rejected] = await tx
+      .update(giftClaims)
+      .set({
+        status: 'rejected',
+        adminNote: reason,
+        reviewedBy: params.adminEmail,
+        reviewedAt: new Date(),
+      })
+      .where(and(eq(giftClaims.id, numId), eq(giftClaims.status, 'pending')))
+      .returning();
+
+    if (!rejected) {
+      throw new Error('Gift claim not found or already processed');
+    }
+
+    const [refundInserted] = await tx
+      .insert(referralCommissions)
+      .values({
+        txKey: `gift_ref_${rejected.id}`,
+        beneficiaryUserId: rejected.userId,
+        beneficiaryName: rejected.userName,
+        sourceUserId: rejected.userId,
+        sourceUserName: 'IBS Admin',
+        contestTitle: rejected.giftTitle,
+        entryType: 'gift_refund',
+        level: 0,
+        percentBps: 0,
+        baseAmountPaise: rejected.costPaise,
+        amountPaise: rejected.costPaise,
+        note: `Refund for rejected gift claim #${rejected.id} (${rejected.giftTitle}): ${reason}`,
+      })
+      .onConflictDoNothing({ target: referralCommissions.txKey })
+      .returning({ id: referralCommissions.id });
+
+    if (refundInserted) {
+      await tx
+        .update(users)
+        .set({
+          bonusBalancePaise: sql`${users.bonusBalancePaise} + ${rejected.costPaise}`,
+        })
+        .where(eq(users.id, rejected.userId));
+    }
+
+    return rejected;
+  });
+
+  return mapGiftClaimRow(updated);
+}
+
 

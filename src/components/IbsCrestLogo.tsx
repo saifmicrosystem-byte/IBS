@@ -9,7 +9,7 @@ export function IbsCrestLogo({ size = 'sm' }: IbsCrestLogoProps) {
   return (
     <svg
       viewBox="0 0 220 150"
-      aria-label="IBS Indian Best Scholarship Crest"
+      aria-label="IBS India's Best Scholarship Crest"
       className={
         isLg
           ? 'w-[175px] sm:w-[232px] h-auto drop-shadow-[0_0_24px_rgba(251,191,36,0.88)] filter'

@@ -11,10 +11,13 @@ import {
 } from '../services/geminiLangService.js';
 import {
   adminGrantManualReward,
+  approveGiftClaim,
   approveWithdrawalRequest,
   distributeReferralRewardsForPayment,
   getAdminReferralOverview,
+  listAllGiftClaims,
   listAllWithdrawals,
+  rejectGiftClaim,
   rejectWithdrawalRequest,
   settleMonthlyIncomeShare,
   updateReferralSettings,
@@ -341,12 +344,14 @@ router.post('/payments/:id/approve', async (req: AuthenticatedRequest, res) => {
     }
 
     await db.contests.incrementEnrolled(updated.contestId);
+    const approvedContest = await db.contests.findById(updated.contestId);
     await distributeReferralRewardsForPayment({
       userId: updated.userId,
       contestId: updated.contestId,
       contestTitle: updated.contestTitle,
       orderId: updated.orderId,
       amountInr: updated.amountInr,
+      packageFeeInr: approvedContest?.entryFeeInr ?? updated.amountInr,
     }).catch((err: unknown) => {
       console.warn('[Referral] Commission distribution failed on admin approve:', err);
     });
@@ -506,6 +511,14 @@ router.put('/referrals/settings', async (req, res) => {
       badge: z.string().trim().min(1).max(24),
       enabled: z.boolean(),
     });
+    const studentGiftSchema = z.object({
+      id: z.string().trim().min(1).max(40),
+      title: z.string().trim().min(2).max(80),
+      description: z.string().trim().max(200).default(''),
+      costInr: z.number().int().min(1).max(1000000),
+      badge: z.string().trim().min(1).max(24).default('Gift'),
+      enabled: z.boolean(),
+    });
     const settingsSchema = z.object({
       enabled: z.boolean(),
       maxLevels: z.number().int().min(1).max(50),
@@ -517,6 +530,12 @@ router.put('/referrals/settings', async (req, res) => {
       incomeSharePercents: z.array(z.number().min(0).max(50)).min(1).max(50).optional(),
       rankRewardsEnabled: z.boolean(),
       rankTiers: z.array(rankTierSchema).max(50),
+      studentReferralEnabled: z.boolean().optional(),
+      studentRewardPkg30Inr: z.number().min(0).max(500).optional(),
+      studentRewardPkg50Inr: z.number().min(0).max(500).optional(),
+      studentRewardPkg100Inr: z.number().min(0).max(500).optional(),
+      studentGiftsEnabled: z.boolean().optional(),
+      studentGiftCatalog: z.array(studentGiftSchema).max(50).optional(),
     });
 
     const parsed = settingsSchema.safeParse(body);
@@ -652,6 +671,82 @@ router.post('/withdrawals/:id/reject', async (req: AuthenticatedRequest, res) =>
   } catch (err) {
     res.status(409).json({
       error: err instanceof Error ? err.message : 'Failed to reject withdrawal',
+    });
+  }
+});
+
+// Admin Student Gift Claim Queue & Dispatch Control
+router.get('/gift-claims', async (_req, res) => {
+  try {
+    const giftClaims = await listAllGiftClaims();
+    res.json({ giftClaims });
+  } catch {
+    res.status(500).json({ error: 'Failed to load student gift claims' });
+  }
+});
+
+router.post('/gift-claims/:id/approve', async (req: AuthenticatedRequest, res) => {
+  try {
+    const body = sanitizeInput(req.body || {});
+    const schema = z.object({
+      dispatchRef: z.string().trim().max(100).optional(),
+      adminNote: z.string().trim().max(200).optional(),
+    });
+    const parsed = schema.safeParse(body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid gift dispatch approval payload' });
+      return;
+    }
+
+    const updated = await approveGiftClaim({
+      id: req.params.id,
+      adminEmail: req.user?.email || 'Admin',
+      dispatchRef: parsed.data.dispatchRef,
+      adminNote: parsed.data.adminNote,
+    });
+
+    realtimeHub.broadcast('payment:updated', {
+      userId: updated.userId,
+      giftClaimId: updated.id,
+      status: updated.status,
+    });
+
+    res.json({ approved: true, giftClaim: updated });
+  } catch (err) {
+    res.status(409).json({
+      error: err instanceof Error ? err.message : 'Failed to approve gift claim',
+    });
+  }
+});
+
+router.post('/gift-claims/:id/reject', async (req: AuthenticatedRequest, res) => {
+  try {
+    const body = sanitizeInput(req.body || {});
+    const schema = z.object({
+      adminNote: z.string().trim().max(200).optional(),
+    });
+    const parsed = schema.safeParse(body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid rejection note' });
+      return;
+    }
+
+    const updated = await rejectGiftClaim({
+      id: req.params.id,
+      adminEmail: req.user?.email || 'Admin',
+      adminNote: parsed.data.adminNote,
+    });
+
+    realtimeHub.broadcast('payment:updated', {
+      userId: updated.userId,
+      giftClaimId: updated.id,
+      status: updated.status,
+    });
+
+    res.json({ rejected: true, giftClaim: updated });
+  } catch (err) {
+    res.status(409).json({
+      error: err instanceof Error ? err.message : 'Failed to reject gift claim',
     });
   }
 });

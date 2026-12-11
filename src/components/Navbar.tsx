@@ -122,7 +122,7 @@ export function Navbar({
             />
             <div className="min-w-0 leading-[1.02]">
               <span className="block text-[17px] sm:text-[23px] font-extrabold text-white tracking-tight truncate">
-                Indian Best
+                India&apos;s Best
               </span>
               <span className="block text-[17px] sm:text-[23px] font-extrabold text-white tracking-tight truncate">
                 Scholarship

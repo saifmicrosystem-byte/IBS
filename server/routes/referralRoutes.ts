@@ -5,9 +5,11 @@ import { realtimeHub } from '../services/realtimeService.js';
 import { claimDailyCheckin, getDailyCheckinStatus } from '../services/checkinService.js';
 import {
   bindReferralByCode,
+  claimStudentGift,
   createWithdrawalRequest,
   getOrCreateReferralSettings,
   getUserReferralDashboard,
+  listUserGiftClaims,
   listUserWithdrawals,
   resolveNumericUser,
 } from '../services/referralService.js';
@@ -29,6 +31,14 @@ router.get('/program', async (_req, res) => {
       incomeSharePercents: settings.incomeSharePercents,
       rankRewardsEnabled: settings.rankRewardsEnabled,
       rankTiers: settings.rankTiers.filter((t) => t.enabled),
+      studentReferralEnabled: settings.studentReferralEnabled,
+      studentRewardPkg30Inr: settings.studentRewardPkg30Inr,
+      studentRewardPkg50Inr: settings.studentRewardPkg50Inr,
+      studentRewardPkg100Inr: settings.studentRewardPkg100Inr,
+      studentGiftsEnabled: settings.studentGiftsEnabled,
+      studentGiftCatalog: settings.studentGiftsEnabled
+        ? settings.studentGiftCatalog.filter((g) => g.enabled)
+        : [],
     });
   } catch {
     res.status(500).json({ error: 'Failed to load referral program configuration' });
@@ -177,6 +187,67 @@ router.post('/checkin/claim', requireAuth, async (req: AuthenticatedRequest, res
   } catch (err) {
     res.status(400).json({
       error: err instanceof Error ? err.message : 'Unable to claim daily check-in reward',
+    });
+  }
+});
+
+// Student Gift Catalog & Claim Redemption (uses non-withdrawable Reward & Bonus Coins)
+router.get('/gifts', requireAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const [settings, claims] = await Promise.all([
+      getOrCreateReferralSettings(),
+      listUserGiftClaims(req.user!.userId),
+    ]);
+    res.json({
+      studentGiftsEnabled: settings.studentGiftsEnabled,
+      gifts: settings.studentGiftsEnabled
+        ? settings.studentGiftCatalog.filter((g) => g.enabled)
+        : [],
+      claims,
+    });
+  } catch {
+    res.status(500).json({ error: 'Failed to load student gifts and claims' });
+  }
+});
+
+router.post('/gifts/claim', requireAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const body = sanitizeInput(req.body || {});
+    const schema = z.object({
+      giftId: z.string().trim().min(1).max(40),
+      recipientName: z.string().trim().min(2, 'Enter recipient full name').max(80),
+      phone: z
+        .string()
+        .trim()
+        .regex(/^[6-9]\d{9}$/, 'Enter a valid 10-digit Indian mobile number'),
+      deliveryAddress: z
+        .string()
+        .trim()
+        .min(6, 'Enter full delivery address or digital email note')
+        .max(300),
+    });
+
+    const parsed = schema.safeParse(body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid gift claim details' });
+      return;
+    }
+
+    const result = await claimStudentGift({
+      userIdOrUid: req.user!.userId,
+      ...parsed.data,
+    });
+
+    realtimeHub.broadcast('payment:updated', {
+      userId: req.user!.userId,
+      giftClaimId: result.claim.id,
+      status: result.claim.status,
+    });
+
+    res.status(201).json(result);
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'Unable to claim student gift',
     });
   }
 });

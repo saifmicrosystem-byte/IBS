@@ -41,7 +41,7 @@ export function ContestPaymentPage({
 }: ContestPaymentPageProps) {
   const [upiSettings, setUpiSettings] = useState<PaymentSettings>({
     upiId: 'indianbest@upi',
-    payeeName: 'Indian Best Scholarship',
+    payeeName: "India's Best Scholarship",
     instructions:
       'Scan QR or copy UPI ID, complete exact exam fee payment, and enter your 12-digit UTR number for Admin verification.',
   });
@@ -595,17 +595,20 @@ export function ContestPaymentPage({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-xs font-extrabold text-[#ffd45a] inline-flex items-center gap-1.5">
                       <Wallet className="w-4 h-4 shrink-0" />
-                      <span>Use Check-in Bonus &amp; Wallet Coins</span>
+                      <span>Use Reward &amp; Bonus Coins</span>
                     </span>
                     <span className="text-[11px] font-mono font-bold text-[#fde68a] tabular-nums">
-                      Bonus: ₹{wholeBonusRupees} · Wallet: ₹{wholeWithdrawableRupees}
+                      Reward/Bonus: ₹{wholeBonusRupees} · Wallet: ₹{wholeWithdrawableRupees}
                     </span>
                   </div>
 
                   {canPayFullWithBonusOnly ? (
                     <>
                       <p className="text-xs text-[#fef3c7] leading-snug">
-                        You have <strong>₹{wholeBonusRupees} Check-in Bonus Coins</strong> (contest entry only). Unlock this ₹{contest.entryFeeInr} contest instantly using your bonus coins!
+                        You have <strong>₹{wholeBonusRupees} Reward &amp; Bonus Coins</strong> (contest re-entry &amp; gifts). Unlock this ₹{contest.entryFeeInr} contest instantly using your coins!
+                        {contest.entryFeeInr >= 100
+                          ? ' Entering this ₹100 package also activates Official Associate Cash Income & Bank/UPI Withdrawal!'
+                          : ''}
                       </p>
                       <button
                         type="button"
@@ -617,7 +620,7 @@ export function ContestPaymentPage({
                         <span>
                           {walletPaying
                             ? 'Unlocking Entry with Coins...'
-                            : `Enter Using ₹${contest.entryFeeInr} Bonus Coins →`}
+                            : `Enter Using ₹${contest.entryFeeInr} Reward Coins →`}
                         </span>
                       </button>
                     </>
@@ -632,7 +635,7 @@ export function ContestPaymentPage({
                             className="mt-0.5 accent-[#f59e0b]"
                           />
                           <span>
-                            Apply <strong>₹{Math.min(wholeBonusRupees, contest.entryFeeInr - 1)} Check-in Bonus Coins</strong> toward this entry (pay only <strong>₹{payableUpiInr}</strong> via UPI).
+                            Apply <strong>₹{Math.min(wholeBonusRupees, contest.entryFeeInr - 1)} Reward &amp; Bonus Coins</strong> toward this entry (pay only <strong>₹{payableUpiInr}</strong> via UPI).
                           </span>
                         </label>
                       )}
@@ -794,6 +797,17 @@ export function ContestPaymentPage({
                 <p className="text-[11px] text-[#b9c3ff] text-center">
                   Only Admin-approved payments unlock entry into the Paid Scholarship Exam &amp; Batch Lobby.
                 </p>
+                <div
+                  className={`p-2.5 rounded-xl border text-[11px] text-center ${
+                    contest.entryFeeInr >= 100
+                      ? 'bg-[#16a34a]/15 border-[#4ade80]/50 text-[#dcfce7]'
+                      : 'bg-[#0ea5e9]/15 border-[#38bdf8]/50 text-[#bae6fd]'
+                  }`}
+                >
+                  {contest.entryFeeInr >= 100
+                    ? '₹100 Diamond Package unlocks Official Associate Status: Direct Sponsor, Multi-Level Commissions, Team Share, Rank Bonuses & UPI/Bank Withdrawals.'
+                    : `₹${contest.entryFeeInr} Student Package unlocks your Student Referral Link to win Reward Coins for Contest Re-Entry & Student Gifts.`}
+                </div>
               </div>
             </form>
             </div>

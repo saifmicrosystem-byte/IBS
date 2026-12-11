@@ -56,6 +56,7 @@ function serializeUser(u: {
   streakDays: number;
   referralCode?: string;
   referralUnlocked?: boolean;
+  accountTier?: 'none' | 'student' | 'associate';
   walletBalancePaise?: number;
   bonusBalancePaise?: number;
   checkinDaysCount?: number;
@@ -73,6 +74,7 @@ function serializeUser(u: {
     xp: u.xp,
     streakDays: u.streakDays,
     referralUnlocked,
+    accountTier: u.accountTier || 'none',
     referralCode: referralUnlocked ? u.referralCode || '' : '',
     walletBalanceInr: Number((((u.walletBalancePaise ?? 0) as number) / 100).toFixed(2)),
     bonusBalanceInr: Number((((u.bonusBalancePaise ?? 0) as number) / 100).toFixed(2)),
@@ -125,6 +127,7 @@ router.post('/firebase', async (req, res) => {
         xp: pgUser.xp,
         streakDays: pgUser.streakDays,
         referralUnlocked: referralAccess.unlocked,
+        accountTier: referralAccess.accountTier,
         referralCode: referralAccess.referralCode,
         walletBalancePaise: pgUser.walletBalancePaise,
         bonusBalancePaise: pgUser.bonusBalancePaise,
@@ -184,6 +187,7 @@ router.post('/register', async (req, res) => {
       user: serializeUser({
         ...user,
         referralUnlocked: referralAccess.unlocked,
+        accountTier: referralAccess.accountTier,
         referralCode: referralAccess.referralCode,
       }),
     });
@@ -227,6 +231,7 @@ router.post('/login', async (req, res) => {
       user: serializeUser({
         ...user,
         referralUnlocked: referralAccess.unlocked,
+        accountTier: referralAccess.accountTier,
         referralCode: referralAccess.referralCode,
       }),
     });
@@ -247,6 +252,7 @@ router.get('/me', requireAuth, async (req: AuthenticatedRequest, res) => {
       user: serializeUser({
         ...user,
         referralUnlocked: referralAccess.unlocked,
+        accountTier: referralAccess.accountTier,
         referralCode: referralAccess.referralCode,
       }),
     });

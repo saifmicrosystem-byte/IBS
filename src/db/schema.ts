@@ -18,6 +18,15 @@ export interface RankRewardTierRecord {
   enabled: boolean;
 }
 
+export interface StudentGiftTierRecord {
+  id: string;
+  title: string;
+  description: string;
+  costInr: number;
+  badge: string;
+  enabled: boolean;
+}
+
 export interface AttemptAnswerRecord {
   questionId: string;
   selectedOptionIndex: number | null;
@@ -151,7 +160,7 @@ export const payments = pgTable('payments', {
 export const paymentSettings = pgTable('payment_settings', {
   id: serial('id').primaryKey(),
   upiId: text('upi_id').notNull().default('indianbest@upi'),
-  payeeName: text('payee_name').notNull().default('Indian Best Scholarship'),
+  payeeName: text('payee_name').notNull().default("India's Best Scholarship"),
   bankName: text('bank_name').notNull().default(''),
   accountHolder: text('account_holder').notNull().default(''),
   accountNumber: text('account_number').notNull().default(''),
@@ -192,6 +201,12 @@ export const referralSettings = pgTable('referral_settings', {
   incomeSharePercents: jsonb('income_share_percents').$type<number[]>().notNull().default([6, 6, 6]),
   rankRewardsEnabled: boolean('rank_rewards_enabled').notNull().default(true),
   rankTiers: jsonb('rank_tiers').$type<RankRewardTierRecord[]>().notNull(),
+  studentReferralEnabled: boolean('student_referral_enabled').notNull().default(true),
+  studentRewardPkg30Paise: integer('student_reward_pkg30_paise').notNull().default(500),
+  studentRewardPkg50Paise: integer('student_reward_pkg50_paise').notNull().default(800),
+  studentRewardPkg100Paise: integer('student_reward_pkg100_paise').notNull().default(1500),
+  studentGiftsEnabled: boolean('student_gifts_enabled').notNull().default(true),
+  studentGiftCatalog: jsonb('student_gift_catalog').$type<StudentGiftTierRecord[]>().notNull().default([]),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
 
@@ -243,6 +258,25 @@ export const dailyCheckins = pgTable('daily_checkins', {
   rewardPaise: integer('reward_paise').notNull().default(100),
   txKey: text('tx_key').notNull().unique(),
   createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const giftClaims = pgTable('gift_claims', {
+  id: serial('id').primaryKey(),
+  userId: integer('user_id').notNull(),
+  userName: text('user_name').notNull(),
+  userEmail: text('user_email').notNull(),
+  giftId: text('gift_id').notNull(),
+  giftTitle: text('gift_title').notNull(),
+  costPaise: integer('cost_paise').notNull(),
+  recipientName: text('recipient_name').notNull(),
+  phone: text('phone').notNull(),
+  deliveryAddress: text('delivery_address').notNull(),
+  status: text('status').notNull().default('pending'), // 'pending' | 'approved' | 'rejected'
+  dispatchRef: text('dispatch_ref').notNull().default(''),
+  adminNote: text('admin_note').notNull().default(''),
+  reviewedBy: text('reviewed_by').notNull().default(''),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  reviewedAt: timestamp('reviewed_at'),
 });
 
 export const usersRelations = relations(users, ({ many }) => ({

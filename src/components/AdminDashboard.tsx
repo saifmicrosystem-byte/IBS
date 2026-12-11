@@ -9,11 +9,14 @@ import {
   FileSpreadsheet,
   Gift,
   LogOut,
+  Package,
   Plus,
   QrCode,
   Search,
   Shield,
+  Sparkles,
   Trash2,
+  Truck,
   Upload,
   Volume2,
   XCircle,
@@ -91,7 +94,7 @@ export function AdminDashboard({
   const [payments, setPayments] = useState<PaymentRecord[]>([]);
   const [paySettings, setPaySettings] = useState<PaymentSettings>({
     upiId: '',
-    payeeName: 'Indian Best Scholarship',
+    payeeName: "India's Best Scholarship",
     bankName: '',
     accountHolder: '',
     accountNumber: '',
@@ -169,6 +172,10 @@ export function AdminDashboard({
   const [manualType, setManualType] = useState<'rank_reward' | 'admin_adjustment'>('rank_reward');
   const [manualRankTitle, setManualRankTitle] = useState('');
   const [manualNote, setManualNote] = useState('');
+  const [giftClaimFilter, setGiftClaimFilter] = useState<'all' | 'pending' | 'approved' | 'rejected'>('all');
+  const [giftDispatchRefById, setGiftDispatchRefById] = useState<Record<string, string>>({});
+  const [giftNoteById, setGiftNoteById] = useState<Record<string, string>>({});
+  const [processingGiftClaimId, setProcessingGiftClaimId] = useState<string | null>(null);
 
   const [reportFrom, setReportFrom] = useState('');
   const [reportTo, setReportTo] = useState('');
@@ -229,7 +236,7 @@ export function AdminDashboard({
       if (wRes) setWithdrawals(wRes.withdrawals);
       setPaySettings({
         upiId: pRes.settings.upiId || '',
-        payeeName: pRes.settings.payeeName || 'Indian Best Scholarship',
+        payeeName: pRes.settings.payeeName || "India's Best Scholarship",
         bankName: pRes.settings.bankName || '',
         accountHolder: pRes.settings.accountHolder || '',
         accountNumber: pRes.settings.accountNumber || '',
@@ -518,9 +525,10 @@ export function AdminDashboard({
     try {
       await api.admin.updateReferralSettings(refDraft);
       setActionMsg(
-        `Referral plan saved: Sponsor ${refDraft.sponsorEnabled ? `${refDraft.sponsorPercent}%` : 'OFF'}, ${refDraft.maxLevels} referral levels, and Team Income Share (${refDraft.incomeShareEnabled ? `${refDraft.incomeShareMaxLevels} levels` : 'OFF'}) updated.`
+        `Referral & Student Reward plan saved: Sponsor ${refDraft.sponsorEnabled ? `${refDraft.sponsorPercent}%` : 'OFF'}, ${refDraft.maxLevels} levels, Team Share (${refDraft.incomeShareEnabled ? `${refDraft.incomeShareMaxLevels} levels` : 'OFF'}), and Student Rewards (${refDraft.studentReferralEnabled ? `₹${refDraft.studentRewardPkg30Inr}/₹${refDraft.studentRewardPkg50Inr}/₹${refDraft.studentRewardPkg100Inr}` : 'OFF'}) updated.`
       );
       await loadAdminData();
+      onDataChanged();
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Failed to save referral settings');
     } finally {
@@ -682,6 +690,49 @@ export function AdminDashboard({
       setActionError(err instanceof Error ? err.message : 'Failed to reject withdrawal');
     } finally {
       setProcessingWithdrawId(null);
+    }
+  }
+
+  async function handleApproveGiftClaim(id: string) {
+    setActionError('');
+    setActionMsg('');
+    setProcessingGiftClaimId(id);
+    try {
+      const dispatchRef = (giftDispatchRefById[id] || '').trim() || undefined;
+      const adminNote = (giftNoteById[id] || '').trim() || undefined;
+      const res = await api.admin.approveGiftClaim(id, { dispatchRef, adminNote });
+      setActionMsg(
+        `Approved & Dispatched "${res.giftClaim.giftTitle}" for ${res.giftClaim.userName}${
+          res.giftClaim.dispatchRef ? ` (Ref: ${res.giftClaim.dispatchRef})` : ''
+        }.`
+      );
+      await loadAdminData();
+      onDataChanged();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to approve gift claim');
+    } finally {
+      setProcessingGiftClaimId(null);
+    }
+  }
+
+  async function handleRejectGiftClaim(id: string) {
+    setActionError('');
+    setActionMsg('');
+    setProcessingGiftClaimId(id);
+    try {
+      const adminNote =
+        (giftNoteById[id] || '').trim() ||
+        'Gift claim could not be fulfilled. Reward Coins refunded to Student Bonus Wallet.';
+      const res = await api.admin.rejectGiftClaim(id, adminNote);
+      setActionMsg(
+        `Rejected gift claim "${res.giftClaim.giftTitle}" for ${res.giftClaim.userName} and refunded ₹${res.giftClaim.costInr} Coins to Bonus Wallet.`
+      );
+      await loadAdminData();
+      onDataChanged();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to reject gift claim');
+    } finally {
+      setProcessingGiftClaimId(null);
     }
   }
 
@@ -986,7 +1037,15 @@ export function AdminDashboard({
               [
                 { id: 'questions', label: 'Questions & Answers' },
                 { id: 'contests', label: 'Contests' },
-                { id: 'referrals', label: 'Referrals & Level Rewards' },
+                {
+                  id: 'referrals',
+                  label: (() => {
+                    const pendingGifts = referralOverview?.metrics.pendingGiftClaimsCount ?? 0;
+                    return pendingGifts > 0
+                      ? `Referrals & Rewards (${pendingGifts})`
+                      : 'Referrals & Level Rewards';
+                  })(),
+                },
                 {
                   id: 'payments',
                   label: (() => {
@@ -1475,7 +1534,7 @@ export function AdminDashboard({
                     required
                     value={paySettings.payeeName}
                     onChange={(e) => setPaySettings({ ...paySettings, payeeName: e.target.value })}
-                    placeholder="Indian Best Scholarship"
+                    placeholder="India's Best Scholarship"
                     className="stage-input w-full px-3.5 py-2.5 text-sm"
                   />
                 </div>
@@ -1506,7 +1565,7 @@ export function AdminDashboard({
                       type="text"
                       value={paySettings.accountHolder || ''}
                       onChange={(e) => setPaySettings({ ...paySettings, accountHolder: e.target.value })}
-                      placeholder="e.g. Indian Best Scholarship"
+                      placeholder="e.g. India's Best Scholarship"
                       className="stage-input w-full px-3 py-2 text-xs"
                     />
                   </div>
@@ -1874,7 +1933,7 @@ export function AdminDashboard({
       {tab === 'referrals' && refDraft && (
         <div className="space-y-4">
           {/* Metrics Strip */}
-          <div className="stage-card p-5 grid grid-cols-2 sm:grid-cols-5 gap-3">
+          <div className="stage-card p-5 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
             <div className="stage-subcard p-3.5">
               <p className="text-[11px] text-[#b9c3ff]">Sponsor + Level Paid</p>
               <p className="font-mono text-xl font-black text-[#ffd45a] tabular-nums mt-0.5">
@@ -1882,7 +1941,7 @@ export function AdminDashboard({
               </p>
             </div>
             <div className="stage-subcard p-3.5">
-              <p className="text-[11px] text-[#b9c3ff]">Team Income Share Paid</p>
+              <p className="text-[11px] text-[#b9c3ff]">Team Income Share</p>
               <p className="font-mono text-xl font-black text-[#c084fc] tabular-nums mt-0.5">
                 ₹{(referralOverview?.metrics.totalIncomeSharePaidInr ?? 0).toLocaleString('en-IN')}
               </p>
@@ -1894,14 +1953,23 @@ export function AdminDashboard({
               </p>
             </div>
             <div className="stage-subcard p-3.5">
+              <p className="text-[11px] text-[#b9c3ff]">Student Coins Paid</p>
+              <p className="font-mono text-xl font-black text-[#7dd3fc] tabular-nums mt-0.5">
+                ₹{(referralOverview?.metrics.totalStudentRewardPaidInr ?? 0).toLocaleString('en-IN')}
+              </p>
+            </div>
+            <div className="stage-subcard p-3.5">
+              <p className="text-[11px] text-[#b9c3ff]">Pending Gift Claims</p>
+              <p className="font-mono text-xl font-black text-[#f472b6] tabular-nums mt-0.5">
+                {referralOverview?.metrics.pendingGiftClaimsCount ?? 0}
+              </p>
+            </div>
+            <div className="stage-subcard p-3.5">
               <p className="text-[11px] text-[#b9c3ff]">Referred Members</p>
               <p className="font-mono text-xl font-black text-white tabular-nums mt-0.5">
                 {referralOverview?.metrics.referredUsersCount ?? 0}
               </p>
-            </div>
-            <div className="stage-subcard p-3.5">
-              <p className="text-[11px] text-[#b9c3ff]">Active Structure</p>
-              <p className="font-mono text-base sm:text-lg font-black text-[#38bdf8] tabular-nums mt-0.5">
+              <p className="text-[10px] font-mono text-[#38bdf8] mt-0.5">
                 SP {refDraft.sponsorEnabled ? `${refDraft.sponsorPercent}%` : 'OFF'} · {refDraft.maxLevels}L
               </p>
             </div>
@@ -2310,13 +2378,239 @@ export function AdminDashboard({
               </div>
             </div>
 
+            {/* 4. Student Referral Rewards (₹30 / ₹50 Package Tier) */}
+            <div className="stage-subcard p-4 space-y-3 border-[#4ade80]/40">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-xs sm:text-sm font-extrabold text-[#4ade80] inline-flex items-center gap-1.5">
+                    <Sparkles className="w-4 h-4" />
+                    4. Student Referral Rewards (₹30 / ₹50 Packages → Reward &amp; Bonus Wallet)
+                  </h3>
+                  <p className="text-[11px] text-[#b9c3ff]">
+                    Students on ₹30 or ₹50 packages unlock a Student Referral Link and earn fixed Reward Coins (usable for Contest Re-Entry &amp; Student Gifts only — withdrawal stays locked until ₹100 Official Associate upgrade).
+                  </p>
+                </div>
+                <label className="inline-flex items-center gap-2 cursor-pointer text-xs font-bold text-white">
+                  <input
+                    type="checkbox"
+                    checked={refDraft.studentReferralEnabled}
+                    onChange={(e) =>
+                      setRefDraft({ ...refDraft, studentReferralEnabled: e.target.checked })
+                    }
+                    className="accent-[#4ade80] w-4 h-4"
+                  />
+                  <span>Student Referrals ON</span>
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="space-y-1">
+                  <label className="block text-[11px] font-mono text-[#7dd3fc]">
+                    Friend joins ₹30 Package → Coins (₹)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={500}
+                    step="1"
+                    value={refDraft.studentRewardPkg30Inr}
+                    onChange={(e) =>
+                      setRefDraft({ ...refDraft, studentRewardPkg30Inr: Number(e.target.value) })
+                    }
+                    className="stage-input w-full px-3 py-2 text-sm font-mono font-bold"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="block text-[11px] font-mono text-[#7dd3fc]">
+                    Friend joins ₹50 Package → Coins (₹)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={500}
+                    step="1"
+                    value={refDraft.studentRewardPkg50Inr}
+                    onChange={(e) =>
+                      setRefDraft({ ...refDraft, studentRewardPkg50Inr: Number(e.target.value) })
+                    }
+                    className="stage-input w-full px-3 py-2 text-sm font-mono font-bold"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="block text-[11px] font-mono text-[#ffd45a]">
+                    Friend joins ₹100 Package → Coins (₹)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={500}
+                    step="1"
+                    value={refDraft.studentRewardPkg100Inr}
+                    onChange={(e) =>
+                      setRefDraft({ ...refDraft, studentRewardPkg100Inr: Number(e.target.value) })
+                    }
+                    className="stage-input w-full px-3 py-2 text-sm font-mono font-bold"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* 5. Student Gift Catalog Manager (Full Admin Control) */}
+            <div className="stage-subcard p-4 space-y-3 border-[#f5c542]/45">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-xs sm:text-sm font-extrabold text-[#ffd45a] inline-flex items-center gap-1.5">
+                    <Package className="w-4 h-4" />
+                    5. Student Gift Store Catalog (Claimable via Reward &amp; Bonus Coins)
+                  </h3>
+                  <p className="text-[11px] text-[#b9c3ff]">
+                    Add, edit, disable, or change coin prices of gifts anytime. Remember to click Save Complete Plan below after editing.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-3">
+                  <label className="inline-flex items-center gap-2 cursor-pointer text-xs font-bold text-white">
+                    <input
+                      type="checkbox"
+                      checked={refDraft.studentGiftsEnabled}
+                      onChange={(e) =>
+                        setRefDraft({ ...refDraft, studentGiftsEnabled: e.target.checked })
+                      }
+                      className="accent-[#ffd45a] w-4 h-4"
+                    />
+                    <span>Gift Store ON</span>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setRefDraft({
+                        ...refDraft,
+                        studentGiftCatalog: [
+                          ...(refDraft.studentGiftCatalog || []),
+                          {
+                            id: `gift_${Date.now().toString(36)}`,
+                            title: 'New Student Reward Gift',
+                            description: 'Study voucher or physical educational reward',
+                            costInr: 100,
+                            badge: 'Popular',
+                            enabled: true,
+                          },
+                        ],
+                      })
+                    }
+                    className="stage-btn-gold min-h-[36px] px-3.5 py-1.5 text-xs font-bold inline-flex items-center gap-1"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Add Gift
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-2.5">
+                {(refDraft.studentGiftCatalog || []).map((gift, idx) => (
+                  <div
+                    key={gift.id}
+                    className="p-3 rounded-xl bg-black/25 border border-white/10 grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end"
+                  >
+                    <div className="sm:col-span-3">
+                      <label className="block text-[10px] font-mono text-[#b9c3ff] mb-1">
+                        Gift Title
+                      </label>
+                      <input
+                        type="text"
+                        value={gift.title}
+                        onChange={(e) => {
+                          const next = [...refDraft.studentGiftCatalog];
+                          next[idx] = { ...gift, title: e.target.value };
+                          setRefDraft({ ...refDraft, studentGiftCatalog: next });
+                        }}
+                        className="stage-input w-full px-2.5 py-1.5 text-xs font-bold"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="block text-[10px] font-mono text-[#b9c3ff] mb-1">
+                        Badge
+                      </label>
+                      <input
+                        type="text"
+                        value={gift.badge}
+                        onChange={(e) => {
+                          const next = [...refDraft.studentGiftCatalog];
+                          next[idx] = { ...gift, badge: e.target.value };
+                          setRefDraft({ ...refDraft, studentGiftCatalog: next });
+                        }}
+                        className="stage-input w-full px-2.5 py-1.5 text-xs"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="block text-[10px] font-mono text-[#ffd45a] mb-1">
+                        Coins Cost ₹
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        step="1"
+                        value={gift.costInr}
+                        onChange={(e) => {
+                          const next = [...refDraft.studentGiftCatalog];
+                          next[idx] = { ...gift, costInr: Number(e.target.value) };
+                          setRefDraft({ ...refDraft, studentGiftCatalog: next });
+                        }}
+                        className="stage-input w-full px-2.5 py-1.5 text-xs font-mono font-bold"
+                      />
+                    </div>
+                    <div className="sm:col-span-3">
+                      <label className="block text-[10px] font-mono text-[#b9c3ff] mb-1">
+                        Description
+                      </label>
+                      <input
+                        type="text"
+                        value={gift.description}
+                        onChange={(e) => {
+                          const next = [...refDraft.studentGiftCatalog];
+                          next[idx] = { ...gift, description: e.target.value };
+                          setRefDraft({ ...refDraft, studentGiftCatalog: next });
+                        }}
+                        className="stage-input w-full px-2.5 py-1.5 text-xs"
+                      />
+                    </div>
+                    <div className="sm:col-span-2 flex items-center justify-between gap-2">
+                      <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-white cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={gift.enabled}
+                          onChange={(e) => {
+                            const next = [...refDraft.studentGiftCatalog];
+                            next[idx] = { ...gift, enabled: e.target.checked };
+                            setRefDraft({ ...refDraft, studentGiftCatalog: next });
+                          }}
+                          className="accent-[#4ade80]"
+                        />
+                        <span>Active</span>
+                      </label>
+                      <button
+                        type="button"
+                        aria-label="Remove gift item"
+                        onClick={() => {
+                          const next = refDraft.studentGiftCatalog.filter((_, i) => i !== idx);
+                          setRefDraft({ ...refDraft, studentGiftCatalog: next });
+                        }}
+                        className="min-w-[34px] min-h-[34px] flex items-center justify-center rounded-lg bg-[#e03144]/20 border border-[#e03144]/50 text-[#ff7b8a]"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
             <div className="flex justify-end">
               <button
                 type="submit"
                 disabled={refSaving}
                 className="stage-btn-gold min-h-[44px] px-6 py-2.5 text-xs font-black disabled:opacity-60"
               >
-                {refSaving ? 'Saving Plan...' : 'Save Complete Referral & Income Share Plan'}
+                {refSaving ? 'Saving Plan...' : 'Save Complete Referral, Student & Gift Plan'}
               </button>
             </div>
           </form>
@@ -2410,12 +2704,186 @@ export function AdminDashboard({
             </form>
           )}
 
+          {/* Student Gift Claims Queue */}
+          {referralOverview && (() => {
+            const allClaims = referralOverview.giftClaims || [];
+            const filteredClaims =
+              giftClaimFilter === 'all'
+                ? allClaims
+                : allClaims.filter((c) => c.status === giftClaimFilter);
+            const pendingCount = allClaims.filter((c) => c.status === 'pending').length;
+
+            return (
+              <div className="stage-card p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="stage-heading font-display text-sm font-black inline-flex items-center gap-2">
+                      <Truck className="w-4 h-4 text-[#ffd45a]" />
+                      Student Gift Claims Queue ({pendingCount} Pending)
+                    </h3>
+                    <p className="text-[11px] text-[#b9c3ff]">
+                      Approve &amp; enter courier/voucher tracking reference, or Reject to automatically refund Reward Coins back to the student&apos;s Bonus Wallet.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                    {(
+                      [
+                        { id: 'all', label: `All (${allClaims.length})` },
+                        { id: 'pending', label: `Pending (${pendingCount})` },
+                        {
+                          id: 'approved',
+                          label: `Dispatched (${allClaims.filter((c) => c.status === 'approved').length})`,
+                        },
+                        {
+                          id: 'rejected',
+                          label: `Rejected (${allClaims.filter((c) => c.status === 'rejected').length})`,
+                        },
+                      ] as const
+                    ).map((f) => (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => setGiftClaimFilter(f.id)}
+                        className={`px-3 py-1.5 rounded-full font-bold border ${
+                          giftClaimFilter === f.id
+                            ? 'stage-btn-gold'
+                            : 'bg-white/10 border-white/15 text-white'
+                        }`}
+                      >
+                        {f.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {filteredClaims.length === 0 ? (
+                  <p className="py-6 text-center text-xs text-[#b9c3ff]">
+                    No student gift claim requests in this filter.
+                  </p>
+                ) : (
+                  <div className="space-y-3">
+                    {filteredClaims.map((g) => {
+                      const busy = processingGiftClaimId === g.id;
+                      const isPending = g.status === 'pending';
+                      return (
+                        <div key={g.id} className="stage-subcard p-4 space-y-3">
+                          <div className="flex flex-wrap items-start justify-between gap-3">
+                            <div className="min-w-0 space-y-1">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <p className="text-sm font-black text-[#ffd45a]">
+                                  {g.giftTitle}
+                                </p>
+                                <span className="text-xs font-bold text-white">
+                                  · {g.userName}
+                                </span>
+                                <span className="text-[11px] font-mono text-[#b9c3ff]">
+                                  ({g.userEmail})
+                                </span>
+                              </div>
+                              <p className="text-xs text-[#cbd5ff]">
+                                Recipient: <strong className="text-white">{g.recipientName}</strong> · Phone:{' '}
+                                <span className="font-mono text-[#7dd3fc]">{g.phone}</span>
+                              </p>
+                              <p className="text-xs text-[#b9c3ff] break-words">
+                                Address / Delivery Note: {g.deliveryAddress}
+                              </p>
+                              <p className="text-[11px] font-mono text-[#94a3b8]">
+                                Requested {new Date(g.createdAt).toLocaleString()}
+                              </p>
+                            </div>
+
+                            <div className="text-right font-mono tabular-nums shrink-0">
+                              <p className="text-lg font-black text-[#4ade80]">
+                                ₹{g.costInr.toLocaleString('en-IN')} Coins
+                              </p>
+                              <p
+                                className={`text-[11px] font-extrabold uppercase ${
+                                  g.status === 'approved'
+                                    ? 'text-[#4ade80]'
+                                    : g.status === 'rejected'
+                                    ? 'text-[#ff7b8a]'
+                                    : 'text-[#ffd45a]'
+                                }`}
+                              >
+                                {g.status === 'approved' ? 'DISPATCHED' : g.status}
+                              </p>
+                            </div>
+                          </div>
+
+                          {isPending ? (
+                            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-2 border-t border-white/10">
+                              <input
+                                type="text"
+                                value={giftDispatchRefById[g.id] ?? ''}
+                                onChange={(e) =>
+                                  setGiftDispatchRefById((prev) => ({
+                                    ...prev,
+                                    [g.id]: e.target.value,
+                                  }))
+                                }
+                                placeholder="Courier AWB / Voucher Code (optional)"
+                                className="stage-input sm:w-60 px-3 py-2 text-xs font-mono"
+                              />
+                              <input
+                                type="text"
+                                value={giftNoteById[g.id] ?? ''}
+                                onChange={(e) =>
+                                  setGiftNoteById((prev) => ({
+                                    ...prev,
+                                    [g.id]: e.target.value,
+                                  }))
+                                }
+                                placeholder="Admin note (or rejection reason)"
+                                className="stage-input flex-1 px-3 py-2 text-xs"
+                              />
+                              <div className="flex items-center gap-2 shrink-0">
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => handleApproveGiftClaim(g.id)}
+                                  className="min-h-[38px] px-4 py-1.5 rounded-xl bg-[#1faa59] hover:bg-[#16914b] text-white text-xs font-extrabold inline-flex items-center gap-1.5 disabled:opacity-60"
+                                >
+                                  <CheckCircle2 className="w-4 h-4" />
+                                  {busy ? 'Processing...' : 'Approve & Dispatch'}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => handleRejectGiftClaim(g.id)}
+                                  className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#e03144]/25 border border-[#e03144]/70 text-[#ff7b8a] hover:bg-[#e03144]/40 text-xs font-extrabold inline-flex items-center gap-1.5 disabled:opacity-50"
+                                >
+                                  <XCircle className="w-4 h-4" />
+                                  Reject &amp; Refund Coins
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/10 text-[11px] font-mono text-[#b9c3ff]">
+                              <span>
+                                {g.status === 'approved'
+                                  ? `Dispatched by ${g.reviewedBy || 'Admin'}${
+                                      g.dispatchRef ? ` · Ref: ${g.dispatchRef}` : ''
+                                    }`
+                                  : `Rejected & Coins Refunded by ${g.reviewedBy || 'Admin'}`}
+                              </span>
+                              {g.adminNote && <span className="text-[#cbd5ff]">Note: {g.adminNote}</span>}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
           {/* Top Team Leaders & Commission Ledger */}
           {referralOverview && (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
               <div className="stage-card p-5 space-y-3">
                 <h3 className="stage-heading font-display text-sm font-black">
-                  Team Leaders ({referralOverview.leaders.length})
+                  Team Leaders &amp; Tier Status ({referralOverview.leaders.length})
                 </h3>
                 <div className="space-y-2 max-h-80 overflow-y-auto">
                   {referralOverview.leaders.map((l) => (
@@ -2424,18 +2892,35 @@ export function AdminDashboard({
                       className="stage-subcard p-3 flex items-center justify-between gap-2 text-xs"
                     >
                       <div className="min-w-0">
-                        <p className="font-bold text-white truncate">
-                          {l.name}{' '}
-                          <span className="font-mono text-[#ffd45a]">({l.referralCode})</span>
-                        </p>
-                        <p className="text-[11px] text-[#b9c3ff] truncate">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <p className="font-bold text-white truncate">
+                            {l.name}{' '}
+                            <span className="font-mono text-[#ffd45a]">({l.referralCode})</span>
+                          </p>
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase ${
+                              l.accountTier === 'associate'
+                                ? 'bg-[#f5c542]/20 text-[#ffd45a] border border-[#f5c542]/50'
+                                : l.accountTier === 'student'
+                                ? 'bg-[#38bdf8]/20 text-[#7dd3fc] border border-[#38bdf8]/40'
+                                : 'bg-white/10 text-[#94a3b8] border border-white/15'
+                            }`}
+                          >
+                            {l.accountTier === 'associate'
+                              ? 'Associate (₹100)'
+                              : l.accountTier === 'student'
+                              ? 'Student (₹30/50)'
+                              : 'Free'}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-[#b9c3ff] truncate mt-0.5">
                           {l.currentRankTitle} · Directs {l.directs} · Team {l.teamSize} · Vol ₹
                           {l.teamPaidInr}
                         </p>
                       </div>
                       <div className="text-right font-mono shrink-0 tabular-nums">
-                        <p className="font-black text-[#4ade80]">₹{l.walletBalanceInr}</p>
-                        <p className="text-[10px] text-[#b9c3ff]">Total ₹{l.totalEarnedInr}</p>
+                        <p className="font-black text-[#4ade80]">Cash ₹{l.walletBalanceInr}</p>
+                        <p className="text-[10px] text-[#7dd3fc]">Coins ₹{l.bonusBalanceInr}</p>
                       </div>
                     </div>
                   ))}
@@ -2444,7 +2929,7 @@ export function AdminDashboard({
 
               <div className="stage-card p-5 space-y-3">
                 <h3 className="stage-heading font-display text-sm font-black">
-                  Recent Commission & Rank Ledger
+                  Recent Commission, Student Reward &amp; Gift Ledger
                 </h3>
                 {referralOverview.ledger.length === 0 ? (
                   <p className="text-xs text-[#b9c3ff] py-4">No commissions distributed yet.</p>
@@ -2458,7 +2943,13 @@ export function AdminDashboard({
                         <div className="min-w-0">
                           <p className="font-bold text-white truncate">
                             {row.beneficiaryName} ·{' '}
-                            {row.entryType === 'sponsor_income'
+                            {row.entryType === 'student_referral_reward'
+                              ? 'Student Referral Coins'
+                              : row.entryType === 'gift_claim'
+                              ? 'Student Gift Claim'
+                              : row.entryType === 'gift_refund'
+                              ? 'Gift Claim Refunded'
+                              : row.entryType === 'sponsor_income'
                               ? `Sponsor Income (${row.percent}%)`
                               : row.entryType === 'income_override'
                               ? `Team Income Share L${row.level} (${row.percent}%)`

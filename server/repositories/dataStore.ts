@@ -1155,7 +1155,7 @@ export const db = {
           .insert(paymentSettings)
           .values({
             upiId: 'indianbest@upi',
-            payeeName: 'Indian Best Scholarship',
+            payeeName: "India's Best Scholarship",
             bankName: '',
             accountHolder: '',
             accountNumber: '',

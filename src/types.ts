@@ -1,5 +1,7 @@
 export type UserRole = 'student' | 'admin';
 
+export type AccountTier = 'none' | 'student' | 'associate';
+
 export interface UserProfile {
   id: string;
   name: string;
@@ -11,6 +13,7 @@ export interface UserProfile {
   streakDays: number;
   referralCode?: string;
   referralUnlocked?: boolean;
+  accountTier?: AccountTier;
   walletBalanceInr?: number;
   bonusBalanceInr?: number;
   checkinDaysCount?: number;
@@ -371,6 +374,34 @@ export interface RankRewardTier {
   unlocked?: boolean;
 }
 
+export interface StudentGiftTier {
+  id: string;
+  title: string;
+  description: string;
+  costInr: number;
+  badge: string;
+  enabled: boolean;
+}
+
+export interface GiftClaimRequest {
+  id: string;
+  userId: string;
+  userName: string;
+  userEmail: string;
+  giftId: string;
+  giftTitle: string;
+  costInr: number;
+  recipientName: string;
+  phone: string;
+  deliveryAddress: string;
+  status: 'pending' | 'approved' | 'rejected';
+  dispatchRef?: string;
+  adminNote?: string;
+  reviewedBy?: string;
+  createdAt: string;
+  reviewedAt?: string;
+}
+
 export interface ReferralSettingsConfig {
   enabled: boolean;
   maxLevels: number;
@@ -382,6 +413,12 @@ export interface ReferralSettingsConfig {
   incomeSharePercents: number[];
   rankRewardsEnabled: boolean;
   rankTiers: RankRewardTier[];
+  studentReferralEnabled: boolean;
+  studentRewardPkg30Inr: number;
+  studentRewardPkg50Inr: number;
+  studentRewardPkg100Inr: number;
+  studentGiftsEnabled: boolean;
+  studentGiftCatalog: StudentGiftTier[];
 }
 
 export interface ReferralLedgerEntry {
@@ -421,9 +458,14 @@ export interface WithdrawalRequest {
 
 export interface ReferralDashboardData {
   referralUnlocked: boolean;
+  accountTier: AccountTier;
+  isAssociate: boolean;
+  isStudentTier: boolean;
+  canWithdraw: boolean;
   referralCode: string;
   walletBalanceInr: number;
   bonusBalanceInr?: number;
+  totalStudentRewardEarnedInr?: number;
   checkinDaysCount?: number;
   totalReferralEarnedInr: number;
   totalRankRewardInr: number;
@@ -443,7 +485,14 @@ export interface ReferralDashboardData {
     incomeShareMaxLevels: number;
     incomeSharePercents: number[];
     rankRewardsEnabled: boolean;
+    studentReferralEnabled: boolean;
+    studentRewardPkg30Inr: number;
+    studentRewardPkg50Inr: number;
+    studentRewardPkg100Inr: number;
+    studentGiftsEnabled: boolean;
   };
+  studentGifts?: StudentGiftTier[];
+  giftClaims?: GiftClaimRequest[];
   thisMonthEarningInr?: number;
   totalIncomeShareEarnedInr?: number;
   teamByLevel: Array<{
@@ -468,6 +517,8 @@ export interface AdminReferralOverviewData {
     totalReferralPaidInr: number;
     totalIncomeSharePaidInr: number;
     totalRankPaidInr: number;
+    totalStudentRewardPaidInr: number;
+    pendingGiftClaimsCount: number;
     totalAdjustmentInr: number;
     referredUsersCount: number;
   };
@@ -476,13 +527,16 @@ export interface AdminReferralOverviewData {
     name: string;
     email: string;
     referralCode: string;
+    accountTier: AccountTier;
     currentRankTitle: string;
     directs: number;
     teamSize: number;
     teamPaidInr: number;
     walletBalanceInr: number;
+    bonusBalanceInr: number;
     totalEarnedInr: number;
   }>;
+  giftClaims: GiftClaimRequest[];
   ledger: ReferralLedgerEntry[];
 }
 

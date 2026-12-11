@@ -7,6 +7,7 @@ import type {
   Contest,
   ContestBatchLeaderboardResponse,
   DailyCheckinStatus,
+  GiftClaimRequest,
   GlobalBatchLeaderboardResponse,
   PaymentRecord,
   PaymentSettings,
@@ -16,6 +17,7 @@ import type {
   RankRewardTier,
   ReferralDashboardData,
   ReferralSettingsConfig,
+  StudentGiftTier,
   UserProfile,
   WithdrawalRequest,
 } from '../types';
@@ -557,6 +559,27 @@ export const api = {
         }
       );
     },
+    listGiftClaims() {
+      return adminRequest<{ giftClaims: GiftClaimRequest[] }>('/api/admin/gift-claims');
+    },
+    approveGiftClaim(id: string, payload: { dispatchRef?: string; adminNote?: string }) {
+      return adminRequest<{ approved: boolean; giftClaim: GiftClaimRequest }>(
+        `/api/admin/gift-claims/${id}/approve`,
+        {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        }
+      );
+    },
+    rejectGiftClaim(id: string, adminNote?: string) {
+      return adminRequest<{ rejected: boolean; giftClaim: GiftClaimRequest }>(
+        `/api/admin/gift-claims/${id}/reject`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ adminNote }),
+        }
+      );
+    },
     transactionReport(params?: {
       from?: string;
       to?: string;
@@ -592,6 +615,12 @@ export const api = {
         incomeSharePercents: number[];
         rankRewardsEnabled: boolean;
         rankTiers: RankRewardTier[];
+        studentReferralEnabled: boolean;
+        studentRewardPkg30Inr: number;
+        studentRewardPkg50Inr: number;
+        studentRewardPkg100Inr: number;
+        studentGiftsEnabled: boolean;
+        studentGiftCatalog: StudentGiftTier[];
       }>('/api/referrals/program');
     },
     me() {
@@ -620,6 +649,27 @@ export const api = {
     }) {
       return request<{ withdrawal: WithdrawalRequest; walletBalanceInr: number }>(
         '/api/referrals/withdraw',
+        {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        }
+      );
+    },
+    gifts() {
+      return request<{
+        studentGiftsEnabled: boolean;
+        gifts: StudentGiftTier[];
+        claims: GiftClaimRequest[];
+      }>('/api/referrals/gifts');
+    },
+    claimGift(payload: {
+      giftId: string;
+      recipientName: string;
+      phone: string;
+      deliveryAddress: string;
+    }) {
+      return request<{ claim: GiftClaimRequest; bonusBalanceInr: number }>(
+        '/api/referrals/gifts/claim',
         {
           method: 'POST',
           body: JSON.stringify(payload),

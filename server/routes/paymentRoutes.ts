@@ -275,6 +275,7 @@ router.post('/pay-with-wallet', requireAuth, async (req: AuthenticatedRequest, r
         contestTitle: contest.title,
         orderId: paidResult.orderId,
         amountInr: Math.round(paidResult.withdrawableUsedInr),
+        packageFeeInr: contest.entryFeeInr,
       }).catch((err) => {
         console.warn('[Referral] Commission distribution failed on wallet payment:', err);
       });
@@ -414,12 +415,14 @@ router.post('/verify', requireAuth, async (req: AuthenticatedRequest, res) => {
     );
 
     await db.contests.incrementEnrolled(existing.contestId);
+    const verifiedContest = await db.contests.findById(existing.contestId);
     await distributeReferralRewardsForPayment({
       userId: existing.userId,
       contestId: existing.contestId,
       contestTitle: existing.contestTitle,
       orderId: existing.orderId,
       amountInr: existing.amountInr,
+      packageFeeInr: verifiedContest?.entryFeeInr ?? existing.amountInr,
     }).catch((err) => {
       console.warn('[Referral] Commission distribution failed on verify:', err);
     });
@@ -454,12 +457,14 @@ router.post('/webhook', async (req, res) => {
       if (existing && existing.status !== 'paid') {
         await db.payments.markPaid(entity.order_id, entity.id, sig, entity.method || 'Gateway Webhook');
         await db.contests.incrementEnrolled(existing.contestId);
+        const webhookContest = await db.contests.findById(existing.contestId);
         await distributeReferralRewardsForPayment({
           userId: existing.userId,
           contestId: existing.contestId,
           contestTitle: existing.contestTitle,
           orderId: existing.orderId,
           amountInr: existing.amountInr,
+          packageFeeInr: webhookContest?.entryFeeInr ?? existing.amountInr,
         }).catch((err) => {
           console.warn('[Referral] Commission distribution failed on webhook:', err);
         });

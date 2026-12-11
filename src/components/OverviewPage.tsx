@@ -80,6 +80,12 @@ export function OverviewPage({
   const [pendingReferralAfterAuth, setPendingReferralAfterAuth] = useState(false);
   const [resolvedReferralCode, setResolvedReferralCode] = useState('');
   const [resolvedReferralUnlocked, setResolvedReferralUnlocked] = useState<boolean | null>(null);
+  const [resolvedAccountTier, setResolvedAccountTier] = useState<'none' | 'student' | 'associate'>(
+    user?.accountTier || 'none'
+  );
+  const [studentRewardPkg30, setStudentRewardPkg30] = useState(5);
+  const [studentRewardPkg50, setStudentRewardPkg50] = useState(8);
+  const [studentRewardPkg100, setStudentRewardPkg100] = useState(15);
   const [loadingReferral, setLoadingReferral] = useState(false);
   const [copiedField, setCopiedField] = useState<'code' | 'link' | null>(null);
 
@@ -112,6 +118,9 @@ export function OverviewPage({
         if (Array.isArray(prog.incomeSharePercents) && prog.incomeSharePercents.length > 0) {
           setIncomeSharePercents(prog.incomeSharePercents.slice(0, prog.incomeShareMaxLevels || prog.incomeSharePercents.length));
         }
+        if (typeof prog.studentRewardPkg30Inr === 'number') setStudentRewardPkg30(prog.studentRewardPkg30Inr);
+        if (typeof prog.studentRewardPkg50Inr === 'number') setStudentRewardPkg50(prog.studentRewardPkg50Inr);
+        if (typeof prog.studentRewardPkg100Inr === 'number') setStudentRewardPkg100(prog.studentRewardPkg100Inr);
       })
       .catch(() => undefined);
     return () => {
@@ -123,10 +132,12 @@ export function OverviewPage({
     if (!user) {
       setResolvedReferralCode('');
       setResolvedReferralUnlocked(null);
+      setResolvedAccountTier('none');
       return;
     }
     setResolvedReferralUnlocked(Boolean(user.referralUnlocked));
     setResolvedReferralCode(user.referralUnlocked && user.referralCode ? user.referralCode : '');
+    setResolvedAccountTier(user.accountTier || (user.referralUnlocked ? 'associate' : 'none'));
     let active = true;
     void api.referrals
       .me()
@@ -134,6 +145,7 @@ export function OverviewPage({
         if (!active) return;
         setResolvedReferralUnlocked(Boolean(dash.referralUnlocked));
         setResolvedReferralCode(dash.referralUnlocked && dash.referralCode ? dash.referralCode : '');
+        setResolvedAccountTier(dash.accountTier || 'none');
       })
       .catch(() => undefined);
     return () => {
@@ -200,6 +212,7 @@ export function OverviewPage({
       .then((dash) => {
         setResolvedReferralUnlocked(Boolean(dash.referralUnlocked));
         setResolvedReferralCode(dash.referralUnlocked && dash.referralCode ? dash.referralCode : '');
+        setResolvedAccountTier(dash.accountTier || 'none');
       })
       .catch(() => undefined)
       .finally(() => setLoadingReferral(false));
@@ -218,6 +231,7 @@ export function OverviewPage({
       .then((dash) => {
         setResolvedReferralUnlocked(Boolean(dash.referralUnlocked));
         setResolvedReferralCode(dash.referralUnlocked && dash.referralCode ? dash.referralCode : '');
+        setResolvedAccountTier(dash.accountTier || 'none');
       })
       .catch(() => undefined)
       .finally(() => setLoadingReferral(false));
@@ -243,11 +257,11 @@ export function OverviewPage({
 
   async function handleShareReferral() {
     if (!activeReferralCode || !referralInviteUrl) return;
-    const shareText = `Join Indian Best Scholarship (IBS) using my Referral Code ${activeReferralCode} & compete in live quiz contests! ${referralInviteUrl}`;
+    const shareText = `Join India's Best Scholarship (IBS) using my Referral Code ${activeReferralCode} & compete in live quiz contests! ${referralInviteUrl}`;
     if (typeof navigator !== 'undefined' && navigator.share) {
       try {
         await navigator.share({
-          title: 'Indian Best Scholarship — Refer & Earn',
+          title: "India's Best Scholarship — Refer & Earn",
           text: shareText,
           url: referralInviteUrl,
         });
@@ -494,9 +508,9 @@ export function OverviewPage({
       <section className="-mx-2 sm:mx-0 sm:rounded-2xl overflow-hidden">
         <img
           src={refHeroBannerImg}
-          alt="Indian Best Scholarship National Quiz Contest — Play Learn Compete Win"
+          alt="India's Best Scholarship National Quiz Contest — Play Learn Compete Win"
           referrerPolicy="no-referrer"
-          className="w-full aspect-[1024/348] object-cover block"
+          className="w-full aspect-[1024/363] object-cover block"
         />
         {lang !== 'en' && (
           <p className="text-center text-[11px] sm:text-xs font-bold text-[#ffc83d] py-1 bg-[#0a1250]/75">
@@ -843,11 +857,13 @@ export function OverviewPage({
                 <p className="text-[11px] sm:text-xs text-[#fde68a] leading-snug">
                   {user
                     ? isReferralUnlocked && activeReferralCode
-                      ? `Your Code: ${activeReferralCode} · Tap to share invite link`
+                      ? resolvedAccountTier === 'student'
+                        ? `Student Code: ${activeReferralCode} · Earn ₹${studentRewardPkg30}–₹${studentRewardPkg100} Coins for Re-Entry & Gifts · ₹100 unlocks Cash Withdrawal`
+                        : `Associate Code: ${activeReferralCode} · Cash Income & Bank/UPI Withdrawal Unlocked`
                       : isDiamondPending
-                      ? '⏳ ₹100 Package UTR pending Admin approval · Link unlocks right after verification'
-                      : '🔒 Unlock your referral link by purchasing the ₹100 Diamond Package'
-                    : 'Sign up & purchase the ₹100 Diamond Package to unlock your referral link'}
+                      ? '⏳ Package UTR pending Admin approval · Link unlocks right after verification'
+                      : '₹30/₹50 unlocks Student Gifts & Re-Entry Link · ₹100 unlocks Full Associate Cash Income'
+                    : '₹30/₹50 Students win Referral Gifts & Re-Entry · ₹100 Associates earn Cash Income'}
                 </p>
               </div>
             </div>
@@ -963,7 +979,7 @@ export function OverviewPage({
                   Team Monthly Income Royalty · {incomeSharePercents.length} Levels ({incomeShareSummary}%)
                 </p>
                 <p className="text-[10px] sm:text-[11px] text-[#cbd5ff]">
-                  Each upline level automatically receives a {incomeSharePercents[0] ?? 6}% share on their team member&apos;s monthly income.
+                  Official Associates (₹100 Package) automatically receive {incomeSharePercents[0] ?? 6}% team income share across {incomeSharePercents.length} levels.
                 </p>
               </div>
               <span className="text-[11px] font-mono font-black text-[#ffd84a] whitespace-nowrap">
@@ -971,6 +987,34 @@ export function OverviewPage({
               </span>
             </button>
           )}
+
+          {/* 2-Tier Summary Strip: Student vs Official Associate */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={handleReferBadgeClick}
+              className="stage-subcard p-2.5 border-[#38bdf8]/45 text-left hover:brightness-110 transition-all cursor-pointer"
+            >
+              <p className="text-[11px] font-extrabold text-[#7dd3fc]">
+                Student Tier (₹30 / ₹50 Package)
+              </p>
+              <p className="text-[10px] text-[#dbeafe] leading-snug mt-0.5">
+                Unlock Referral Link · Earn ₹{studentRewardPkg30}/₹{studentRewardPkg50}/₹{studentRewardPkg100} Reward Coins for Contest Re-Entry &amp; Student Gifts (Withdrawal Locked)
+              </p>
+            </button>
+            <button
+              type="button"
+              onClick={handleReferBadgeClick}
+              className="stage-subcard p-2.5 border-[#4ade80]/45 text-left hover:brightness-110 transition-all cursor-pointer"
+            >
+              <p className="text-[11px] font-extrabold text-[#86efac]">
+                Official Associate (₹100 Package)
+              </p>
+              <p className="text-[10px] text-[#dcfce7] leading-snug mt-0.5">
+                Full Sponsor + Level Income + Team Share + Rank Bonuses · Instant UPI / Bank Withdrawal Unlocked
+              </p>
+            </button>
+          </div>
         </div>
       </section>
 
@@ -1105,7 +1149,7 @@ export function OverviewPage({
 
             {loadingReferral ? (
               <div className="stage-subcard p-4 text-center text-xs text-[#b9c3ff]">
-                Checking your ₹100 package status...
+                Checking your package &amp; referral tier...
               </div>
             ) : !isReferralUnlocked || !activeReferralCode ? (
               <div className="space-y-3">
@@ -1113,13 +1157,13 @@ export function OverviewPage({
                   <div className="flex items-center gap-2 text-[#ffd45a]">
                     <Lock className="w-4 h-4 shrink-0" />
                     <p className="text-xs sm:text-sm font-extrabold">
-                      Referral Link Locked (₹100 Package Required)
+                      Referral Link Locked (Any Paid Package Unlocks)
                     </p>
                   </div>
                   <p className="text-xs text-[#dbeafe] leading-relaxed">
                     {isDiamondPending
-                      ? 'Your ₹100 Diamond Scholarship Package UTR is pending Admin approval. Your referral link & code will unlock automatically as soon as it is verified.'
-                      : 'Your referral link and invite code unlock exclusively for members who purchase the ₹100 Diamond Scholarship Package. Once verified, you can invite friends right away and earn rewards.'}
+                      ? 'Your package UTR is pending Admin approval. Your referral link & code will unlock automatically as soon as it is verified.'
+                      : `Purchase ₹30 or ₹50 to unlock your Student Referral Link (earn ₹${studentRewardPkg30}–₹${studentRewardPkg100} Reward Coins for Contest Re-Entry & Student Gifts), OR purchase ₹100 to become an Official Associate with full multi-level cash income & UPI/Bank withdrawal.`}
                   </p>
                 </div>
 
@@ -1135,13 +1179,35 @@ export function OverviewPage({
                 >
                   <span>
                     {isDiamondPending
-                      ? 'Check ₹100 Package Status →'
-                      : 'Buy ₹100 Package to Unlock →'}
+                      ? 'Check Package Approval Status →'
+                      : 'Choose ₹30, ₹50 or ₹100 Package →'}
                   </span>
                 </button>
               </div>
             ) : (
               <div className="space-y-3">
+                <div
+                  className={`stage-subcard p-3 text-xs leading-relaxed ${
+                    resolvedAccountTier === 'student'
+                      ? 'border-[#38bdf8]/60 bg-[#0ea5e9]/10 text-[#bae6fd]'
+                      : 'border-[#4ade80]/60 bg-[#16a34a]/10 text-[#dcfce7]'
+                  }`}
+                >
+                  {resolvedAccountTier === 'student' ? (
+                    <>
+                      <strong className="text-[#7dd3fc]">Student Referrer Active:</strong> Earn{' '}
+                      <strong className="text-[#ffd45a]">
+                        ₹{studentRewardPkg30} / ₹{studentRewardPkg50} / ₹{studentRewardPkg100}
+                      </strong>{' '}
+                      Reward Coins per invite for Contest Re-Entry &amp; Student Gifts. Upgrade to ₹100 anytime to unlock Cash Withdrawal &amp; Level Income.
+                    </>
+                  ) : (
+                    <>
+                      <strong className="text-[#86efac]">Official Associate Active:</strong> Full Sponsor, Multi-Level Commissions, Team Share, Rank Bonuses &amp; UPI/Bank Withdrawal unlocked!
+                    </>
+                  )}
+                </div>
+
                 <div className="stage-subcard p-3.5 flex items-center justify-between gap-2">
                   <div className="min-w-0">
                     <p className="text-[11px] font-semibold text-[#b9c3ff]">Your Referral Code</p>
@@ -1202,7 +1268,7 @@ export function OverviewPage({
               }}
               className="w-full min-h-[44px] px-4 py-2.5 rounded-full bg-gradient-to-b from-[#22c55e] to-[#15803d] border border-[#86efac] text-white text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-1.5 hover:brightness-105 transition-all"
             >
-              <span>Open Rewards &amp; Withdraw Wallet →</span>
+              <span>Open Rewards, Gifts &amp; Wallet →</span>
             </button>
           </div>
         </div>
