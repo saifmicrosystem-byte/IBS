@@ -7,6 +7,7 @@ import {
   contests,
   payments,
   paymentSettings,
+  promoters,
   questions,
   referralCommissions,
   users,
@@ -65,12 +66,90 @@ function wrapDbError(context: string, error: unknown): Error {
   return new Error('Database query failed. Please try again later.', { cause: error });
 }
 
+export function normalizePhoneNumber(input: string): string {
+  const digits = String(input || '').replace(/\D/g, '');
+  if (!digits) return '';
+  let normalized = digits;
+  if (normalized.length === 12 && normalized.startsWith('91')) {
+    normalized = normalized.slice(2);
+  } else if (normalized.length === 11 && normalized.startsWith('0')) {
+    normalized = normalized.slice(1);
+  }
+  if (!/^[6-9]\d{9}$/.test(normalized)) {
+    return '';
+  }
+  return normalized;
+}
+
+async function checkUserPromoterActive(userId: string): Promise<boolean> {
+  try {
+    const numId = parseSerialId(userId);
+    let userRow: typeof users.$inferSelect | undefined;
+    if (numId !== null) {
+      const rows = await pgDb.select().from(users).where(eq(users.id, numId)).limit(1);
+      userRow = rows[0];
+    }
+    if (!userRow) {
+      const rows = await pgDb.select().from(users).where(eq(users.uid, userId)).limit(1);
+      userRow = rows[0];
+    }
+    if (!userRow) return false;
+
+    const conds = [eq(promoters.userId, String(userRow.id))];
+    const normalizedEmail = userRow.email?.trim().toLowerCase();
+    const normalizedPhone = userRow.phone?.trim();
+    if (normalizedEmail) conds.push(eq(promoters.email, normalizedEmail));
+    if (normalizedPhone) conds.push(eq(promoters.phone, normalizedPhone));
+
+    const match = await pgDb
+      .select({ id: promoters.id })
+      .from(promoters)
+      .where(and(eq(promoters.isActive, true), or(...conds)))
+      .limit(1);
+    return Boolean(match[0]);
+  } catch (err) {
+    console.warn('Promoter check failed:', err);
+    return false;
+  }
+}
+
+async function fetchActivePromoterUserIds(): Promise<string[]> {
+  try {
+    const activeRows = await pgDb
+      .select()
+      .from(promoters)
+      .where(eq(promoters.isActive, true));
+    if (activeRows.length === 0) return [];
+
+    const promoUserIds = new Set(activeRows.map((p) => p.userId).filter((v): v is string => Boolean(v)));
+    const promoEmails = new Set(activeRows.map((p) => p.email.trim().toLowerCase()).filter(Boolean));
+    const promoPhones = new Set(activeRows.map((p) => p.phone.trim()).filter(Boolean));
+
+    const allUsers = await pgDb
+      .select({ id: users.id, email: users.email, phone: users.phone })
+      .from(users);
+
+    return allUsers
+      .filter(
+        (u) =>
+          promoUserIds.has(String(u.id)) ||
+          promoEmails.has(u.email.trim().toLowerCase()) ||
+          (u.phone ? promoPhones.has(u.phone.trim()) : false)
+      )
+      .map((u) => String(u.id));
+  } catch (err) {
+    console.warn('Active promoter user lookup failed:', err);
+    return [];
+  }
+}
+
 function mapUser(row: typeof users.$inferSelect): IUser {
   return {
     _id: String(row.id),
     uid: row.uid,
     name: row.name,
     email: row.email,
+    phone: row.phone || undefined,
     passwordHash: row.passwordHash,
     role: (row.role === 'admin' ? 'admin' : 'student') as UserRole,
     state: row.state || '',
@@ -224,6 +303,17 @@ export const db = {
       }
     },
 
+    async findByPhone(phone: string): Promise<IUser | null> {
+      try {
+        const normalized = normalizePhoneNumber(phone);
+        if (!normalized) return null;
+        const rows = await pgDb.select().from(users).where(eq(users.phone, normalized)).limit(1);
+        return rows[0] ? mapUser(rows[0]) : null;
+      } catch (err) {
+        throw wrapDbError('users.findByPhone', err);
+      }
+    },
+
     async findById(id: string): Promise<IUser | null> {
       try {
         const numId = parseSerialId(id);
@@ -242,12 +332,14 @@ export const db = {
       try {
         const uid = data.uid || `local_${crypto.randomUUID()}`;
         const referralCode = data.referralCode || `IBS${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+        const normalizedPhone = data.phone ? normalizePhoneNumber(data.phone) : '';
         const inserted = await pgDb
           .insert(users)
           .values({
             uid,
             name: data.name,
             email: data.email.trim().toLowerCase(),
+            phone: normalizedPhone || null,
             passwordHash: data.passwordHash,
             role: data.role,
             state: data.state || '',
@@ -640,11 +732,14 @@ export const db = {
     async findPaidSubmittedByContest(contestId: string, level = 1): Promise<IAttempt[]> {
       await ensureSeeded();
       try {
-        const paidRows = await pgDb
-          .select({ userId: payments.userId })
-          .from(payments)
-          .where(and(eq(payments.contestId, contestId), eq(payments.status, 'paid')));
-        const paidUserIds = Array.from(new Set(paidRows.map((p) => p.userId)));
+        const [paidRows, promoterUserIds] = await Promise.all([
+          pgDb
+            .select({ userId: payments.userId })
+            .from(payments)
+            .where(and(eq(payments.contestId, contestId), eq(payments.status, 'paid'))),
+          fetchActivePromoterUserIds(),
+        ]);
+        const paidUserIds = Array.from(new Set([...paidRows.map((p) => p.userId), ...promoterUserIds]));
         if (paidUserIds.length === 0) return [];
 
         const rows = await pgDb
@@ -846,6 +941,7 @@ export const db = {
       inProgressAttempt: IAttempt | null;
       hasNextLevelUnlock: boolean;
       nextLevelToUnlock: number;
+      isPromoterAccess: boolean;
       canEnterExam: boolean;
       paymentStatus: 'none' | 'pending_approval' | 'paid' | 'rejected';
       activePaidPayment: IPayment | null;
@@ -854,7 +950,7 @@ export const db = {
       latestSubmittedAttempt: IAttempt | null;
     }> {
       try {
-        const [payRows, attemptRows] = await Promise.all([
+        const [payRows, attemptRows, isPromoterAccess] = await Promise.all([
           pgDb
             .select()
             .from(payments)
@@ -865,6 +961,7 @@ export const db = {
             .from(attempts)
             .where(and(eq(attempts.userId, userId), eq(attempts.contestId, contestId)))
             .orderBy(asc(attempts.id)),
+          checkUserPromoterActive(userId),
         ]);
 
         const mappedPayments = payRows.map(mapPayment);
@@ -893,7 +990,8 @@ export const db = {
 
         const paidCount = paidPayments.length;
         const unusedPaidTickets = Math.max(0, paidCount - submittedLevel1Count);
-        const canEnterExam = unusedPaidTickets > 0 || Boolean(inProgressAttempt) || hasNextLevelUnlock;
+        const canEnterExam =
+          unusedPaidTickets > 0 || Boolean(inProgressAttempt) || hasNextLevelUnlock || isPromoterAccess;
         const activePaidPayment = paidPayments[0] ?? null;
 
         let paymentStatus: 'none' | 'pending_approval' | 'paid' | 'rejected' = 'none';
@@ -926,6 +1024,7 @@ export const db = {
           inProgressAttempt,
           hasNextLevelUnlock,
           nextLevelToUnlock,
+          isPromoterAccess,
           canEnterExam,
           paymentStatus,
           activePaidPayment,
@@ -1252,6 +1351,144 @@ export const db = {
         return mapAdminBootstrap(inserted[0]);
       } catch (err) {
         throw wrapDbError('adminBootstrap.createOnce', err);
+      }
+    },
+  },
+
+  promoters: {
+    async isUserPromoter(userId: string): Promise<boolean> {
+      return checkUserPromoterActive(userId);
+    },
+
+    async listAll() {
+      try {
+        const [promoRows, userRows] = await Promise.all([
+          pgDb.select().from(promoters).orderBy(desc(promoters.id)),
+          pgDb.select({ id: users.id, name: users.name, email: users.email, phone: users.phone }).from(users),
+        ]);
+
+        const byId = new Map(userRows.map((u) => [String(u.id), u]));
+        const byEmail = new Map(userRows.map((u) => [u.email.trim().toLowerCase(), u]));
+        const byPhone = new Map(
+          userRows.filter((u) => Boolean(u.phone)).map((u) => [u.phone!.trim(), u])
+        );
+
+        return promoRows.map((row) => {
+          const matched =
+            (row.userId ? byId.get(row.userId) : undefined) ||
+            (row.email ? byEmail.get(row.email.trim().toLowerCase()) : undefined) ||
+            (row.phone ? byPhone.get(row.phone.trim()) : undefined);
+          return {
+            id: row.id,
+            userId: row.userId || (matched ? String(matched.id) : null),
+            email: row.email || '',
+            phone: row.phone || '',
+            label: row.label || '',
+            isActive: Boolean(row.isActive),
+            addedBy: row.addedBy || 'admin',
+            createdAt: row.createdAt instanceof Date ? row.createdAt.toISOString() : String(row.createdAt),
+            matchedUserName: matched?.name,
+            matchedUserEmail: matched?.email,
+            matchedUserPhone: matched?.phone || undefined,
+          };
+        });
+      } catch (err) {
+        throw wrapDbError('promoters.listAll', err);
+      }
+    },
+
+    async createOrEnable(input: {
+      email?: string;
+      phone?: string;
+      label?: string;
+      addedBy?: string;
+    }) {
+      try {
+        const cleanEmail = (input.email || '').trim().toLowerCase();
+        const cleanPhone = input.phone ? normalizePhoneNumber(input.phone) : '';
+        const cleanLabel = (input.label || '').trim().slice(0, 100);
+
+        let matchedUser: typeof users.$inferSelect | undefined;
+        if (cleanEmail) {
+          const r = await pgDb.select().from(users).where(eq(users.email, cleanEmail)).limit(1);
+          matchedUser = r[0];
+        }
+        if (!matchedUser && cleanPhone) {
+          const r = await pgDb.select().from(users).where(eq(users.phone, cleanPhone)).limit(1);
+          matchedUser = r[0];
+        }
+
+        const resolvedEmail = cleanEmail || matchedUser?.email?.toLowerCase() || '';
+        const resolvedPhone = cleanPhone || matchedUser?.phone || '';
+        const resolvedUserId = matchedUser ? String(matchedUser.id) : null;
+
+        const matchConds = [];
+        if (resolvedEmail) matchConds.push(eq(promoters.email, resolvedEmail));
+        if (resolvedPhone) matchConds.push(eq(promoters.phone, resolvedPhone));
+        if (resolvedUserId) matchConds.push(eq(promoters.userId, resolvedUserId));
+
+        if (matchConds.length > 0) {
+          const existing = await pgDb
+            .select()
+            .from(promoters)
+            .where(or(...matchConds))
+            .limit(1);
+
+          if (existing[0]) {
+            const [updated] = await pgDb
+              .update(promoters)
+              .set({
+                userId: resolvedUserId || existing[0].userId,
+                email: resolvedEmail || existing[0].email,
+                phone: resolvedPhone || existing[0].phone,
+                label: cleanLabel || existing[0].label,
+                isActive: true,
+              })
+              .where(eq(promoters.id, existing[0].id))
+              .returning();
+            return updated;
+          }
+        }
+
+        const [inserted] = await pgDb
+          .insert(promoters)
+          .values({
+            userId: resolvedUserId,
+            email: resolvedEmail,
+            phone: resolvedPhone,
+            label: cleanLabel,
+            isActive: true,
+            addedBy: input.addedBy || 'admin',
+          })
+          .returning();
+        return inserted;
+      } catch (err) {
+        throw wrapDbError('promoters.createOrEnable', err);
+      }
+    },
+
+    async toggleActive(id: number, isActive: boolean) {
+      try {
+        const [updated] = await pgDb
+          .update(promoters)
+          .set({ isActive })
+          .where(eq(promoters.id, id))
+          .returning();
+        return updated || null;
+      } catch (err) {
+        throw wrapDbError('promoters.toggleActive', err);
+      }
+    },
+
+    async delete(id: number): Promise<boolean> {
+      try {
+        const deleted = await pgDb
+          .delete(promoters)
+          .where(eq(promoters.id, id))
+          .returning({ id: promoters.id });
+        return deleted.length > 0;
+      } catch (err) {
+        throw wrapDbError('promoters.delete', err);
       }
     },
   },

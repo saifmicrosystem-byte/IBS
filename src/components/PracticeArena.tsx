@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, GraduationCap, Infinity as InfinityIcon, RotateCcw, Zap } from 'lucide-react';
+import { Award, ChevronDown, GraduationCap, Infinity as InfinityIcon, RotateCcw, Zap } from 'lucide-react';
 import refGlobeImg from '../assets/images/ref_globe.png';
 import refFlagHiImg from '../assets/images/ref_flag_hi.png';
 import refFlagEnImg from '../assets/images/ref_flag_en.png';
@@ -13,6 +13,7 @@ import refTrophy1Img from '../assets/images/ref_trophy_1.png';
 import { formatAcademicSubjectKey, type AcademicSelection } from '../lib/academicCatalog';
 import { api } from '../lib/api';
 import { LANG_LABELS, STAGE_I18N, type LangCode } from '../lib/i18n';
+import { DigitalCertificateModal } from './CredentialModals';
 import { QuizStagePaper, type SideSpeedCard } from './QuizStagePaper';
 import type { QuizQuestion, QuizResult, UserProfile } from '../types';
 
@@ -95,6 +96,7 @@ export function PracticeArena({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [result, setResult] = useState<QuizResult | null>(null);
+  const [certAttemptId, setCertAttemptId] = useState<string | null>(null);
   const [questionsLang, setQuestionsLang] = useState<LangCode>(lang);
   const autoFinishTriggeredRef = useRef(false);
   const fetchingBatchRef = useRef(false);
@@ -606,7 +608,23 @@ export function PracticeArena({
               <span aria-hidden="true">→</span>
             </button>
           </div>
+
+          {result.attemptId && (
+            <button
+              type="button"
+              onClick={() => setCertAttemptId(result.attemptId)}
+              className="stage-btn w-full min-h-[44px] px-4 py-2 text-xs sm:text-sm font-bold text-[#ffd34d] inline-flex items-center justify-center gap-2 whitespace-nowrap"
+            >
+              <Award className="w-4 h-4 shrink-0" />
+              <span>Download QR-Verified Practice Certificate</span>
+            </button>
+          )}
         </section>
+
+        <DigitalCertificateModal
+          attemptId={certAttemptId}
+          onClose={() => setCertAttemptId(null)}
+        />
 
         <section className="ibs-ref-bar p-3.5 sm:p-5 space-y-3">
           <div className="flex items-center justify-between gap-2">
@@ -885,7 +903,7 @@ export function PracticeArena({
             }`}
           >
             <GraduationCap className="w-4 h-4 shrink-0" />
-            <span>Academic (7–12) →</span>
+            <span>Academic (5–12) →</span>
           </button>
         </div>
 

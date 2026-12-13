@@ -41,7 +41,7 @@ export const DEFAULT_STUDENT_GIFT_CATALOG: StudentGiftTierRecord[] = [
   {
     id: 'gift_desk_lamp',
     title: 'LED Study Desk Lamp / Prep Book Pack',
-    description: 'Rechargeable eye-care study lamp or Class 7–12 exam prep book set',
+    description: 'Rechargeable eye-care study lamp or Class 5–12 exam prep book set',
     costInr: 350,
     badge: 'Study',
     enabled: true,

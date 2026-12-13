@@ -9,6 +9,7 @@ export interface IUser {
   uid?: string;
   name: string;
   email: string;
+  phone?: string;
   passwordHash: string;
   role: UserRole;
   state?: string;

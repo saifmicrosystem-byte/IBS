@@ -17,6 +17,7 @@ router.get('/', optionalAuth, async (req: AuthenticatedRequest, res) => {
     const enriched = await Promise.all(
       contests.map(async (contest) => {
         let isPaid = false;
+        let isPromoterAccess = false;
         let paymentStatus: 'none' | 'pending_approval' | 'paid' | 'rejected' = 'none';
         let latestPayment = null;
         let hasSubmitted = false;
@@ -40,6 +41,7 @@ router.get('/', optionalAuth, async (req: AuthenticatedRequest, res) => {
         if (userId) {
           const entryState = await db.payments.getUserContestEntryState(userId, contest._id);
           isPaid = entryState.canEnterExam;
+          isPromoterAccess = entryState.isPromoterAccess;
           paymentStatus = entryState.paymentStatus;
           attemptsCount = entryState.attemptsCompletedCount;
           paidCount = entryState.paidCount;
@@ -76,6 +78,7 @@ router.get('/', optionalAuth, async (req: AuthenticatedRequest, res) => {
           ...contest,
           isEnrolled: isPaid,
           isPaid,
+          isPromoterAccess,
           paymentStatus,
           latestPayment,
           hasSubmitted,

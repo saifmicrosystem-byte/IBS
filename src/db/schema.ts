@@ -43,6 +43,7 @@ export const users = pgTable('users', {
   uid: text('uid').notNull().unique(),
   name: text('name').notNull(),
   email: text('email').notNull().unique(),
+  phone: text('phone'),
   passwordHash: text('password_hash').notNull().default(''),
   role: text('role').notNull().default('student'),
   state: text('state').notNull().default(''),
@@ -277,6 +278,63 @@ export const giftClaims = pgTable('gift_claims', {
   reviewedBy: text('reviewed_by').notNull().default(''),
   createdAt: timestamp('created_at').defaultNow().notNull(),
   reviewedAt: timestamp('reviewed_at'),
+});
+
+export const schoolBatches = pgTable('school_batches', {
+  id: serial('id').primaryKey(),
+  batchCode: text('batch_code').notNull().unique(),
+  schoolName: text('school_name').notNull(),
+  teacherName: text('teacher_name').notNull(),
+  teacherUserId: integer('teacher_user_id').notNull(),
+  classRange: text('class_range').notNull().default('Class 5–12'),
+  subjectFocus: text('subject_focus').notNull().default('All Subjects'),
+  cityState: text('city_state').notNull().default(''),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const schoolBatchMembers = pgTable('school_batch_members', {
+  id: serial('id').primaryKey(),
+  batchId: integer('batch_id').notNull(),
+  userId: integer('user_id').notNull(),
+  studentName: text('student_name').notNull(),
+  classLabel: text('class_label').notNull().default('Class 8'),
+  memberKey: text('member_key').notNull().unique(),
+  joinedAt: timestamp('joined_at').defaultNow().notNull(),
+});
+
+export const scholarshipAlerts = pgTable('scholarship_alerts', {
+  id: serial('id').primaryKey(),
+  title: text('title').notNull(),
+  organizer: text('organizer').notNull(),
+  eligibleClasses: text('eligible_classes').notNull(),
+  benefitSummary: text('benefit_summary').notNull(),
+  deadlineText: text('deadline_text').notNull(),
+  category: text('category').notNull().default('Government'), // 'Government' | 'Olympiad' | 'Merit Exam'
+  applyUrl: text('apply_url').notNull(),
+  highlights: text('highlights').notNull().default(''),
+  isActive: boolean('is_active').notNull().default(true),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const mistakeBookmarks = pgTable('mistake_bookmarks', {
+  id: serial('id').primaryKey(),
+  userId: text('user_id').notNull(),
+  questionId: text('question_id').notNull(),
+  entryKey: text('entry_key').notNull().unique(),
+  status: text('status').notNull().default('active'), // 'active' | 'mastered'
+  personalNote: text('personal_note').notNull().default(''),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+export const promoters = pgTable('promoters', {
+  id: serial('id').primaryKey(),
+  userId: text('user_id'),
+  email: text('email').notNull().default(''),
+  phone: text('phone').notNull().default(''),
+  label: text('label').notNull().default(''),
+  isActive: boolean('is_active').notNull().default(true),
+  addedBy: text('added_by').notNull().default('admin'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
 export const usersRelations = relations(users, ({ many }) => ({

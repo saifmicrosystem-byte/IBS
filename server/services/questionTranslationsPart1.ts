@@ -1,4 +1,5 @@
-export type NonEnglishLangCode = 'hi' | 'bn' | 'as' | 'or' | 'ta' | 'te';
+export type StaticRequiredLangCode = 'hi' | 'bn' | 'as' | 'or' | 'ta' | 'te';
+export type NonEnglishLangCode = StaticRequiredLangCode | 'sat';
 
 export interface TranslatedQuestionFields {
   prompt: string;
@@ -6,7 +7,9 @@ export interface TranslatedQuestionFields {
   explanation: string;
 }
 
-export type QuestionTranslationEntry = Record<NonEnglishLangCode, TranslatedQuestionFields>;
+export type QuestionTranslationEntry = Record<StaticRequiredLangCode, TranslatedQuestionFields> & {
+  sat?: TranslatedQuestionFields;
+};
 
 export const QUESTION_TRANSLATIONS_PART1: Record<string, QuestionTranslationEntry> = {
   'A scholarship fund grows by 15% in year one and 20% in year two. What is the net percentage increase over the two-year period?': {

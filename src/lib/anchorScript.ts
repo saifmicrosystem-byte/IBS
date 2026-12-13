@@ -11,6 +11,7 @@ const MATH_WORDS_BY_LANG: Record<
   or: { times: ' ଗୁଣନ ', root: ' ବର୍ଗମୂଳ ', divide: ' ହରଣ ', minus: ' ବିୟୋଗ ', squared: ' ବର୍ଗ ', cubed: ' ଘନ ', power: ' ର ଘାତ ' },
   ta: { times: ' பெருக்கல் ', root: ' வர்க்கமூலம் ', divide: ' வகுத்தல் ', minus: ' கழித்தல் ', squared: ' வர்க்கம் ', cubed: ' கனம் ', power: ' அடுக்கு ' },
   te: { times: ' గుణకారం ', root: ' వర్గమూలం ', divide: ' భాగాహారం ', minus: ' తీసివేత ', squared: ' వర్గం ', cubed: ' ఘనం ', power: ' ఘాతం ' },
+  sat: { times: ' ᱜᱩᱱᱟ ', root: ' ᱵᱚᱨᱜᱚᱢᱩᱞ ', divide: ' ᱦᱟᱹᱴᱤᱧ ', minus: ' ᱵᱤᱭᱳᱜ ', squared: ' ᱵᱚᱨᱜᱚ ', cubed: ' ᱜᱷᱚᱱ ', power: ' ᱨᱮᱭᱟᱜ ᱜᱷᱟᱛ ' },
 };
 
 export function cleanTextForSpeech(raw: string, lang: LangCode): string {
@@ -59,7 +60,8 @@ export function cleanTextForSpeech(raw: string, lang: LangCode): string {
 function ensureSentenceEnd(text: string, lang: LangCode): string {
   const trimmed = text.trim();
   if (!trimmed) return '';
-  if (/[.?!।]$/.test(trimmed)) return trimmed;
+  if (/[.?!।᱾᱿]$/.test(trimmed)) return trimmed;
+  if (lang === 'sat') return `${trimmed}᱾`;
   return lang === 'hi' || lang === 'bn' || lang === 'as' || lang === 'or'
     ? `${trimmed}।`
     : `${trimmed}.`;

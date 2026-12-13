@@ -1,4 +1,4 @@
-export type LangCode = 'en' | 'hi' | 'bn' | 'as' | 'or' | 'ta' | 'te';
+export type LangCode = 'en' | 'hi' | 'bn' | 'as' | 'or' | 'ta' | 'te' | 'sat';
 
 export const LANG_LABELS: Record<LangCode, string> = {
   hi: 'हिन्दी',
@@ -8,6 +8,7 @@ export const LANG_LABELS: Record<LangCode, string> = {
   or: 'ଓଡ଼ିଆ',
   ta: 'தமிழ்',
   te: 'తెలుగు',
+  sat: 'ᱥᱟᱱᱛᱟᱲᱤ (Santhali)',
 };
 
 export const SPEECH_LOCALE_BY_LANG: Record<LangCode, string> = {
@@ -18,6 +19,7 @@ export const SPEECH_LOCALE_BY_LANG: Record<LangCode, string> = {
   or: 'or-IN',
   ta: 'ta-IN',
   te: 'te-IN',
+  sat: 'sat-IN',
 };
 
 export const SPEECH_PHRASES: Record<
@@ -138,6 +140,20 @@ export const SPEECH_PHRASES: Record<
     voiceOn: 'ఆన్',
     voiceOff: 'ఆఫ్',
   },
+  sat: {
+    questionNo: (n) => `ᱠᱩᱠᱞᱤ ᱮᱞ ${n}`,
+    optionLabel: (l) => `ᱵᱟᱪᱷᱟᱣ ${l}`,
+    anchorIntro: 'ᱟᱯᱮᱭᱟᱜ ᱠᱩᱠᱞᱤ ᱫᱚ ᱱᱚᱣᱟ ᱠᱟᱱᱟ',
+    anchorTimerStart: 'ᱟᱯᱮᱭᱟᱜ ᱚᱠᱛᱚ ᱱᱤᱛᱚᱜ ᱮᱛᱚᱦᱚᱵᱚᱜ ᱠᱟᱱᱟ᱾',
+    listenLabel: 'ᱟᱸᱡᱚᱢ ᱯᱮ...',
+    lockedLabel: 'ᱞᱚᱠ ᱮᱱᱟ',
+    correctLabel: 'ᱥᱟᱹᱦᱤ!',
+    wrongLabel: 'ᱵᱷᱩᱞ',
+    maleVoiceLabel: 'ᱠᱚᱲᱟ ᱮᱝᱠᱚᱨ ᱟᱲᱟᱝ',
+    languageLabel: 'ᱯᱟᱹᱨᱥᱤ',
+    voiceOn: 'ᱪᱟᱹᱞᱩ',
+    voiceOff: 'ᱵᱚᱱᱫ',
+  },
 };
 
 export interface PreStartStrings {
@@ -220,6 +236,16 @@ export const PRE_START_PHRASES: Record<LangCode, PreStartStrings> = {
     cameraLive: 'ఫ్రంట్ కెమెరా యాక్టివ్',
     cameraDemo: 'డెమో మోడ్',
     soundLabel: 'స్టూడియో సౌండ్',
+  },
+  sat: {
+    headline: 'ᱟᱯᱮᱭᱟᱜ ᱴᱮᱥᱴ ᱱᱤᱛᱚᱜ ᱮᱛᱚᱦᱚᱵᱚᱜ ᱞᱟᱹᱜᱤᱫ!',
+    subMessage:
+      'ᱥᱠᱨᱤᱱ ᱨᱮ ᱥᱟᱯᱲᱟᱣ ᱛᱟᱦᱮᱸᱱ ᱯᱮ᱾ ᱑ ᱴᱤᱯᱤᱡ ᱴᱟᱭᱢᱚᱨ ᱯᱩᱨᱟᱹᱣ ᱞᱮᱱᱠᱷᱟᱱ ᱜᱮ ᱠᱩᱠᱞᱤ-ᱛᱮᱞᱟ ᱥᱠᱨᱤᱱ ᱟᱡ ᱛᱮ ᱡᱷᱤᱡᱚᱜ-ᱟ᱾',
+    openingNow: 'ᱵᱤᱱᱤᱰ ᱥᱠᱨᱤᱱ ᱡᱷᱤᱡᱚᱜ ᱠᱟᱱᱟ...',
+    secondsLabel: 'ᱥᱮᱠᱮᱱᱰ ᱥᱟᱨᱮᱡ',
+    cameraLive: 'ᱥᱟᱢᱟᱝ ᱠᱮᱢᱨᱟ ᱪᱟᱹᱞᱩ ᱢᱮᱱᱟᱜ-ᱟ',
+    cameraDemo: 'ᱰᱮᱢᱳ ᱢᱳᱰ',
+    soundLabel: 'ᱥᱴᱩᱰᱤᱭᱳ ᱥᱟᱰᱮ',
   },
 };
 
@@ -500,5 +526,35 @@ export const STAGE_I18N: Record<LangCode, StageStrings> = {
     back: '⬅ వెనుకకు',
     tabWarn: 'పరీక్ష సమయంలో ట్యాబ్ మార్చడం హెచ్చరికగా నమోదవుతుంది!',
     footerNote: 'సరైన సమాధానం, వేగవంతమైన సమాధానం',
+  },
+  sat: {
+    tagline: 'ᱞᱚᱜᱚᱱ ᱩᱭᱦᱟᱹᱨ ᱯᱮ, ᱥᱟᱹᱦᱤ ᱵᱟᱪᱷᱟᱣ ᱯᱮ, ᱥᱠᱳᱞᱟᱨᱥᱤᱯ ᱡᱤᱛᱠᱟᱹᱨᱚᱜ ᱯᱮ!',
+    f1: 'ᱚᱠᱛᱚ ᱨᱟᱣᱩᱱᱰ',
+    f2: 'ᱞᱟᱭᱤᱵᱷ ᱠᱮᱢᱨᱟ',
+    f3: 'ᱞᱤᱰᱚᱨᱵᱳᱨᱰ',
+    selectLang: 'ᱯᱟᱹᱨᱥᱤ ᱵᱟᱪᱷᱟᱣ ᱯᱮ',
+    selectState: 'ᱟᱯᱮᱭᱟᱜ ᱯᱚᱱᱚᱛ ᱵᱟᱪᱷᱟᱣ ᱯᱮ (ᱤᱪᱷᱟᱹ)',
+    rule1: '📷 ᱞᱟᱭᱤᱵᱷ ᱠᱮᱢᱨᱟ ᱛᱩᱱᱠᱷᱤ ᱥᱟᱹᱦᱤ ᱟᱨ ᱯᱷᱟᱨᱪᱟ ᱥᱠᱳᱞᱟᱨᱥᱤᱯ ᱵᱤᱱᱤᱰ ᱮ ᱴᱷᱟᱹᱣᱠᱟᱹᱭᱟ᱾',
+    rule2: '⏱ ᱡᱚᱛᱚ ᱛᱮᱞᱟ ᱨᱮᱭᱟᱜ ᱞᱚᱜᱚᱱ ᱟᱨ ᱥᱟᱹᱦᱤ ᱥᱠᱳᱨ ᱞᱤᱰᱚᱨᱵᱳᱨᱰ ᱨᱮ ᱞᱟᱭᱤᱵᱷ ᱨᱮᱠᱳᱨᱰᱚᱜ-ᱟ᱾',
+    rule3: '🏆 ᱯᱷᱨᱤ ᱛᱮ ᱚᱵᱷᱭᱟᱥ ᱯᱮ ᱥᱮ ᱥᱠᱳᱞᱟᱨᱥᱤᱯ ᱦᱮᱯᱨᱟᱣ ᱨᱮ ᱥᱮᱞᱮᱫᱚᱜ ᱯᱮ᱾',
+    startFreeBtn: '⚡ ᱯᱷᱨᱤ ᱚᱵᱷᱭᱟᱥ ᱮᱛᱚᱦᱚᱵ ᱯᱮ',
+    contestBtn: '🎯 ᱥᱠᱳᱞᱟᱨᱥᱤᱯ ᱦᱮᱯᱨᱟᱣ',
+    cameraCheckBtn: '📷 ᱠᱮᱢᱨᱟ ᱛᱩᱱᱠᱷᱤ',
+    leaderboardBtn: '🏆 ᱞᱤᱰᱚᱨᱵᱳᱨᱰ ᱧᱮᱞ ᱯᱮ',
+    analyticsBtn: '📊 ᱞᱟᱭᱤᱵᱷ ᱮᱱᱟᱞᱤᱴᱤᱠᱥ',
+    adminLabel: '⚙ ᱮᱰᱢᱤᱱ ᱯᱮᱱᱮᱞ',
+    tiersTitle: '🎯 ᱥᱠᱳᱞᱟᱨᱥᱤᱯ ᱟᱨ ᱚᱵᱷᱭᱟᱥ ᱴᱤᱭᱟᱨ',
+    tiersSub: '₹0 ᱨᱮ ᱯᱷᱨᱤ ᱚᱵᱷᱭᱟᱥ ᱯᱮ ᱥᱮ ᱵᱷᱮᱨᱤᱯᱷᱟᱭᱤᱰ ᱦᱮᱯᱨᱟᱣ ᱨᱮ ᱥᱠᱳᱞᱟᱨᱥᱤᱯ ᱡᱤᱛᱠᱟᱹᱨᱚᱜ ᱯᱮ᱾',
+    freeLabel: 'ᱯᱷᱨᱤ',
+    winPool: 'ᱥᱤᱨᱯᱷᱟᱹ ᱯᱩᱞ',
+    practiceSub: 'ᱯᱷᱨᱤ ᱚᱵᱷᱭᱟᱥ • ᱱᱮᱜᱮᱴᱤᱵᱷ ᱢᱟᱨᱠᱤᱝ ᱵᱟᱹᱱᱩᱜ-ᱟ',
+    resultTitle: 'ᱟᱯᱮᱭᱟᱜ ᱥᱠᱳᱨᱵᱳᱨᱰ',
+    backHome: 'ᱦᱳᱢ ᱛᱮ ᱨᱩᱣᱟᱹᱲ',
+    viewLb: 'ᱞᱤᱰᱚᱨᱵᱳᱨᱰ ᱧᱮᱞ ᱯᱮ',
+    camTitle: '📷 ᱠᱮᱢᱨᱟ ᱛᱩᱱᱠᱷᱤ',
+    camStart: 'ᱠᱮᱢᱨᱟ ᱴᱮᱥᱴ ᱮᱛᱚᱦᱚᱵ ᱯᱮ',
+    back: '⬅ ᱛᱟᱭᱚᱢ',
+    tabWarn: 'ᱵᱤᱱᱤᱰ ᱚᱠᱛᱚ ᱴᱮᱵᱽ ᱵᱚᱫᱚᱞ ᱫᱚ ᱪᱤᱴᱤᱝ ᱥᱟᱛᱟᱨᱠ ᱞᱮᱠᱟᱛᱮ ᱨᱮᱠᱳᱨᱰᱚᱜ-ᱟ!',
+    footerNote: 'ᱥᱟᱹᱦᱤ ᱛᱮᱞᱟ, ᱞᱚᱜᱚᱱ ᱛᱮᱞᱟ • ᱥᱟᱨᱵᱷᱚᱨ ᱵᱷᱮᱨᱤᱯᱷᱟᱭᱤᱰ',
   },
 };

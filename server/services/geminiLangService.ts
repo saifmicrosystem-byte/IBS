@@ -19,6 +19,7 @@ const LANG_NAME_BY_CODE: Record<SupportedLangCode, string> = {
   or: 'Odia (Odia script)',
   ta: 'Tamil (Tamil script)',
   te: 'Telugu (Telugu script)',
+  sat: 'Santali / Santhali (Ol Chiki script ᱥᱟᱱᱛᱟᱲᱤ)',
 };
 
 const VOICE_NAME = 'Charon';
@@ -89,7 +90,8 @@ export function normalizeLangCode(raw: unknown): SupportedLangCode {
     raw === 'as' ||
     raw === 'or' ||
     raw === 'ta' ||
-    raw === 'te'
+    raw === 'te' ||
+    raw === 'sat'
   ) {
     return raw;
   }
@@ -120,7 +122,7 @@ export function hasInstantQuestionTranslation(
   const key = prompt.trim();
   if (!key) return false;
   if (targetLang === 'en') {
-    return !/[\u0900-\u0DFF]/.test(key);
+    return !/[\u0900-\u0DFF\u1C50-\u1C7F]/.test(key);
   }
   return Boolean(
     getStaticQuestionTranslation(key, targetLang) ||
@@ -143,8 +145,8 @@ export async function translateQuestionsBatch<T extends TranslatableQuestionLike
     return items;
   }
 
-  // If English is requested and all items are already ASCII/Latin (no Indic Unicode script), return immediately
-  const hasIndicScript = (text: string) => /[\u0900-\u0DFF]/.test(text);
+  // If English is requested and all items are already ASCII/Latin (no Indic/Ol Chiki Unicode script), return immediately
+  const hasIndicScript = (text: string) => /[\u0900-\u0DFF\u1C50-\u1C7F]/.test(text);
   const itemHasIndic = (item: TranslatableQuestionLike) =>
     hasIndicScript(`${item.prompt} ${item.options.join(' ')} ${item.explanation || ''}`);
 

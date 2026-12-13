@@ -17,6 +17,7 @@ import { api } from '../lib/api';
 import { LANG_LABELS, STAGE_I18N, type LangCode } from '../lib/i18n';
 import { preloadExamAnchorSpeechQueue, primeMaleSpeech, stopSpeechReader } from '../lib/speechReader';
 import { getTierFromFee, playStageOpeningChime, playStageTick, type StageTierTheme } from './StageEmblem';
+import { DigitalCertificateModal } from './CredentialModals';
 import { ExamOpeningCurtain } from './ExamOpeningCurtain';
 import {
   QuizStagePaper,
@@ -125,6 +126,7 @@ export function ScholarshipContests({
   const [toastMsg, setToastMsg] = useState('');
 
   const [examResult, setExamResult] = useState<QuizResult | null>(null);
+  const [certAttemptId, setCertAttemptId] = useState<string | null>(null);
   const [resultContestId, setResultContestId] = useState<string>('');
   const [loadingId, setLoadingId] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -1096,6 +1098,16 @@ export function ScholarshipContests({
             >
               🔁 Pay ₹{contest.entryFeeInr} &amp; Play Again (New Entry) →
             </button>
+            {examResult.attemptId && (
+              <button
+                type="button"
+                onClick={() => setCertAttemptId(examResult.attemptId)}
+                className="stage-btn w-full min-h-[46px] py-2.5 text-sm font-bold text-[#ffd34d] inline-flex items-center justify-center gap-2 whitespace-nowrap"
+              >
+                <Award className="w-4 h-4 shrink-0" />
+                <span>Download QR-Verified Exam Certificate</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => onViewLeaderboard(resultContestId)}
@@ -1115,6 +1127,10 @@ export function ScholarshipContests({
             </button>
           </div>
         </section>
+        <DigitalCertificateModal
+          attemptId={certAttemptId}
+          onClose={() => setCertAttemptId(null)}
+        />
       </div>
     );
   }
@@ -1311,7 +1327,11 @@ export function ScholarshipContests({
             <div className="space-y-3">
               <div className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[#1faa59]/20 border border-[#4ade80]/70 text-xs font-mono font-bold text-[#4ade80] flex items-center justify-center gap-2">
                 <ShieldCheck className="w-4 h-4 shrink-0" />
-                <span>Admin Approved · Official ₹{contest.entryFeeInr} Exam Fee Active</span>
+                <span>
+                  {contest.isPromoterAccess || user?.isPromoter
+                    ? '🎟 Promoter Pass Active · Free Entry to All Paid Exam Halls'
+                    : `Admin Approved · Official ₹${contest.entryFeeInr} Exam Fee Active`}
+                </span>
               </div>
 
               {contest.hasSubmitted ? (

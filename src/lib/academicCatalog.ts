@@ -1,4 +1,4 @@
-export type AcademicClassLevel = 7 | 8 | 9 | 10 | 11 | 12;
+export type AcademicClassLevel = 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12;
 
 export type AcademicBoardId = 'NCERT' | 'CBSE' | 'ICSE_ISC' | 'STATE_BOARD';
 
@@ -26,6 +26,8 @@ export const ACADEMIC_CLASSES: Array<{
   label: string;
   stageLabel: string;
 }> = [
+  { level: 5, label: 'Class 5', stageLabel: 'Primary Foundation' },
+  { level: 6, label: 'Class 6', stageLabel: 'Upper Primary' },
   { level: 7, label: 'Class 7', stageLabel: 'Middle Foundation' },
   { level: 8, label: 'Class 8', stageLabel: 'Middle Scholarship' },
   { level: 9, label: 'Class 9', stageLabel: 'Secondary Prep' },
@@ -39,7 +41,7 @@ export function getBoardsForClass(classLevel: AcademicClassLevel): AcademicBoard
   return [
     { id: 'NCERT', label: 'NCERT', shortDesc: 'National Curriculum' },
     { id: 'CBSE', label: 'CBSE', shortDesc: 'Central Board' },
-    { id: 'ICSE_ISC', label: cisceLabel, shortDesc: classLevel >= 11 ? 'CISCE Class 11–12' : 'CISCE Class 7–10' },
+    { id: 'ICSE_ISC', label: cisceLabel, shortDesc: classLevel >= 11 ? 'CISCE Class 11–12' : 'CISCE Class 5–10' },
     { id: 'STATE_BOARD', label: 'State Board', shortDesc: 'UP / Bihar / MH / RBSE' },
   ];
 }
@@ -62,6 +64,119 @@ export function getSubjectsForClassAndBoard(
   classLevel: AcademicClassLevel,
   board: AcademicBoardId
 ): AcademicSubjectItem[] {
+  if (classLevel === 5 || classLevel === 6) {
+    if (board === 'ICSE_ISC' && classLevel === 6) {
+      return [
+        {
+          name: 'Mathematics',
+          topicsPreview: 'Number System, Integers, Fractions, Ratio, Basic Algebra & Mensuration',
+        },
+        {
+          name: 'Physics',
+          topicsPreview: 'Physical Quantities & Measurement, Force, Friction, Light & Magnetism',
+        },
+        {
+          name: 'Chemistry',
+          topicsPreview: 'Matter, Elements & Compounds, Mixtures, Air & Atmosphere',
+        },
+        {
+          name: 'Biology',
+          topicsPreview: 'The Leaf & Flower, Cell Basics, Human Digestive & Respiratory System',
+        },
+        {
+          name: 'History & Civics',
+          topicsPreview: 'Mesopotamia, Indus Valley Civilisation, Vedic Age & Rural Self-Government',
+        },
+        {
+          name: 'Geography',
+          topicsPreview: 'Maps & Globes, Major Landforms, Water Bodies & Agriculture',
+        },
+        {
+          name: 'English',
+          topicsPreview: 'Parts of Speech, Tenses, Conjunctions, Vocabulary & Comprehension',
+        },
+        {
+          name: 'Computer Applications',
+          topicsPreview: 'Computer Languages, File Management, Flowcharts & Scratch Coding',
+        },
+      ];
+    }
+
+    if (board === 'ICSE_ISC') {
+      return [
+        {
+          name: 'Mathematics',
+          topicsPreview: 'Large Numbers, HCF & LCM, Fractions, Decimals, Percentage & Perimeter',
+        },
+        {
+          name: 'Science',
+          topicsPreview: 'Circulatory & Skeletal Systems, Plant Reproduction, Matter, Light & Simple Machines',
+        },
+        {
+          name: 'Social Science',
+          topicsPreview: 'Early Humans, Continents & Oceans, Climate Zones & Indian Constitution',
+        },
+        {
+          name: 'English',
+          topicsPreview: 'Nouns, Pronouns, Verbs, Tenses, Punctuation & Comprehension',
+        },
+        {
+          name: 'Hindi',
+          topicsPreview: 'Hindi Vyakaran, Sangya, Sarvanam, Visheshan, Vilom & Muhavare',
+        },
+        {
+          name: 'Computer Applications',
+          topicsPreview: 'Generations of Computers, MS PowerPoint, Scratch & Safe Internet',
+        },
+      ];
+    }
+
+    return [
+      {
+        name: 'Mathematics',
+        topicsPreview:
+          classLevel === 5
+            ? 'Large Numbers, Factors & Multiples, Fractions, Decimals & Area'
+            : 'Knowing Numbers, Integers, Fractions, Ratio-Proportion & Basic Geometry',
+      },
+      {
+        name: 'Science',
+        topicsPreview:
+          classLevel === 5
+            ? 'EVS & Basic Science: Digestion, Seed Germination, Water, Space & Simple Machines'
+            : 'Food & Nutrients, Separation of Substances, Motion, Light, Electricity & Magnets',
+      },
+      {
+        name: 'Social Science',
+        topicsPreview:
+          classLevel === 5
+            ? 'Earth & Globes, Continents, Freedom Heroes, Farming & Heritage'
+            : 'Harappan Civilisation, Vedic Period, Panchayati Raj, Motions of Earth & Maps',
+      },
+      {
+        name: 'English',
+        topicsPreview:
+          classLevel === 5
+            ? 'Parts of Speech, Articles, Simple Tenses, Synonyms & Antonyms'
+            : 'Sentence Types, Active-Passive Basics, Prepositions & Vocabulary',
+      },
+      {
+        name: 'Hindi',
+        topicsPreview:
+          classLevel === 5
+            ? 'संज्ञा, सर्वनाम, लिंग, वचन, विलोम और पर्यायवाची शब्द'
+            : 'संज्ञा, विशेषण, कारक, उपसर्ग-प्रत्यय, संधि एवं मुहावरे',
+      },
+      {
+        name: 'Computer Science',
+        topicsPreview:
+          classLevel === 5
+            ? 'Hardware & Software, Keyboard Shortcuts, MS Word & Internet Basics'
+            : 'Binary Basics, Spreadsheets, Algorithms, Scratch & Cyber Safety',
+      },
+    ];
+  }
+
   if (classLevel === 7 || classLevel === 8) {
     if (board === 'ICSE_ISC') {
       return [

@@ -27,6 +27,8 @@ function normalizeSubjectAlias(subjectName: string): string[] {
   const aliases = new Set<string>([s]);
   if (s === 'English Core') aliases.add('English');
   if (s === 'English') aliases.add('English Core');
+  if (s === 'Social Studies') aliases.add('Social Science');
+  if (s === 'Social Science') aliases.add('Social Studies');
   if (s === 'Information Technology' || s === 'Computer Applications') {
     aliases.add('Computer Science');
   }

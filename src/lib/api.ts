@@ -2,23 +2,30 @@ import type { LangCode } from './i18n';
 import type {
   AdminReferralOverviewData,
   AdminTransactionReportData,
+  AdmitCardData,
   AnalyticsData,
   BatchLobbySnapshot,
+  CertificateData,
   Contest,
   ContestBatchLeaderboardResponse,
   DailyCheckinStatus,
   GiftClaimRequest,
   GlobalBatchLeaderboardResponse,
+  MistakeNotebookItem,
   PaymentRecord,
   PaymentSettings,
   PlatformStats,
+  PromoterRecord,
   QuizQuestion,
   QuizResult,
   RankRewardTier,
   ReferralDashboardData,
   ReferralSettingsConfig,
+  ScholarshipAlertItem,
+  SchoolBatchRecord,
   StudentGiftTier,
   UserProfile,
+  WinnersWallEntry,
   WithdrawalRequest,
 } from '../types';
 
@@ -92,6 +99,7 @@ export const api = {
     register(payload: {
       name: string;
       state: string;
+      phone: string;
       email: string;
       password: string;
       institution?: string;
@@ -102,7 +110,7 @@ export const api = {
         body: JSON.stringify(payload),
       });
     },
-    login(payload: { email: string; password: string }) {
+    login(payload: { identifier: string; password: string }) {
       return request<{ token: string; user: UserProfile }>('/api/auth/login', {
         method: 'POST',
         body: JSON.stringify(payload),
@@ -166,7 +174,7 @@ export const api = {
       excludeIds?: string[];
       lang?: LangCode;
       academic?: {
-        classLevel: 7 | 8 | 9 | 10 | 11 | 12;
+        classLevel: 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12;
         board: 'NCERT' | 'CBSE' | 'ICSE_ISC' | 'STATE_BOARD';
         subject: string;
       };
@@ -599,6 +607,144 @@ export const api = {
       return adminRequest<AdminTransactionReportData>(
         `/api/admin/reports/transactions${query ? `?${query}` : ''}`
       );
+    },
+    scholarshipAlerts() {
+      return adminRequest<{ alerts: ScholarshipAlertItem[] }>('/api/admin/scholarship-alerts');
+    },
+    createScholarshipAlert(payload: {
+      title: string;
+      organizer: string;
+      eligibleClasses: string;
+      benefitSummary: string;
+      deadlineText: string;
+      category: 'Government' | 'Olympiad' | 'Merit Exam';
+      applyUrl: string;
+      highlights?: string;
+      isActive?: boolean;
+    }) {
+      return adminRequest<{ alert: ScholarshipAlertItem }>('/api/admin/scholarship-alerts', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+    },
+    updateScholarshipAlert(id: number, payload: Partial<ScholarshipAlertItem>) {
+      return adminRequest<{ alert: ScholarshipAlertItem }>(`/api/admin/scholarship-alerts/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      });
+    },
+    deleteScholarshipAlert(id: number) {
+      return adminRequest<{ deleted: boolean }>(`/api/admin/scholarship-alerts/${id}`, {
+        method: 'DELETE',
+      });
+    },
+    schoolBatches() {
+      return adminRequest<{
+        batches: Array<Omit<SchoolBatchRecord, 'roster'>>;
+      }>('/api/admin/school-batches');
+    },
+    promoters() {
+      return adminRequest<{ promoters: PromoterRecord[] }>('/api/admin/promoters');
+    },
+    addPromoter(payload: { identifier: string; label?: string }) {
+      return adminRequest<{ promoter: PromoterRecord; promoters: PromoterRecord[] }>(
+        '/api/admin/promoters',
+        {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        }
+      );
+    },
+    togglePromoter(id: number, isActive: boolean) {
+      return adminRequest<{ promoter: PromoterRecord; promoters: PromoterRecord[] }>(
+        `/api/admin/promoters/${id}`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({ isActive }),
+        }
+      );
+    },
+    deletePromoter(id: number) {
+      return adminRequest<{ deleted: boolean; promoters: PromoterRecord[] }>(
+        `/api/admin/promoters/${id}`,
+        {
+          method: 'DELETE',
+        }
+      );
+    },
+  },
+
+  studyHub: {
+    verifyCertificate(certCode: string) {
+      return request<{ valid: boolean; certificate?: CertificateData; error?: string }>(
+        `/api/certificates/verify/${encodeURIComponent(certCode)}`
+      );
+    },
+    getAttemptCertificate(attemptId: string) {
+      return request<{ certificate: CertificateData }>(
+        `/api/certificates/attempt/${encodeURIComponent(attemptId)}`
+      );
+    },
+    getAdmitCard(contestId: string) {
+      return request<{ admitCard: AdmitCardData }>(
+        `/api/admit-card/${encodeURIComponent(contestId)}`
+      );
+    },
+    getMistakes() {
+      return request<{
+        activeMistakes: MistakeNotebookItem[];
+        masteredMistakes: MistakeNotebookItem[];
+        counts: { active: number; mastered: number; total: number };
+        subjects: string[];
+      }>('/api/study/mistakes');
+    },
+    updateMistakeStatus(
+      questionId: string,
+      payload: { status?: 'active' | 'mastered'; personalNote?: string }
+    ) {
+      return request<{ item: unknown }>(`/api/study/mistakes/${encodeURIComponent(questionId)}`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+    },
+    getWinnersWall() {
+      return request<{
+        winners: WinnersWallEntry[];
+        summary: {
+          totalWinnersShown: number;
+          totalQualifiedCount: number;
+          totalScholarshipAttempts: number;
+          totalPrizePoolInr: number;
+        };
+      }>('/api/winners/wall');
+    },
+    createSchoolBatch(payload: {
+      schoolName: string;
+      teacherName: string;
+      classRange: string;
+      subjectFocus: string;
+      cityState: string;
+    }) {
+      return request<{ batch: SchoolBatchRecord }>('/api/school-batches', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+    },
+    joinSchoolBatch(payload: { batchCode: string; classLabel: string }) {
+      return request<{ joined: boolean; batch: SchoolBatchRecord }>('/api/school-batches/join', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+    },
+    getMySchoolBatches() {
+      return request<{
+        teachingBatches: SchoolBatchRecord[];
+        joinedBatches: SchoolBatchRecord[];
+      }>('/api/school-batches/my');
+    },
+    getScholarshipAlerts(category?: string) {
+      const qs = category && category !== 'All' ? `?category=${encodeURIComponent(category)}` : '';
+      return request<{ alerts: ScholarshipAlertItem[] }>(`/api/scholarship-alerts${qs}`);
     },
   },
 

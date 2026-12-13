@@ -3,6 +3,7 @@ import {
   Award,
   BarChart3,
   BellRing,
+  BookOpen,
   Calendar,
   Check,
   Clock,
@@ -12,16 +13,20 @@ import {
   LogOut,
   Receipt,
   Rocket,
+  Share2,
   Target,
+  Ticket,
   TrendingUp,
   Trophy,
   Users,
   Wallet,
 } from 'lucide-react';
+import { DigitalAdmitCardModal, DigitalCertificateModal } from './CredentialModals';
 import refNavProfileImg from '../assets/images/ref_nav_profile.png';
 import refTrophy3Img from '../assets/images/ref_trophy_3.png';
 import refStatRewardsImg from '../assets/images/ref_stat_rewards.png';
 import refStatUsersImg from '../assets/images/ref_stat_users.png';
+import refFeatRewardsImg from '../assets/images/ref_feat_rewards.png';
 import refLbAvatar4Img from '../assets/images/ref_lb_avatar_4.png';
 import refLbAvatar5Img from '../assets/images/ref_lb_avatar_5.png';
 import refLbAvatar6Img from '../assets/images/ref_lb_avatar_6.png';
@@ -51,6 +56,7 @@ interface AnalyticsPageProps {
   onUnlock100Package?: () => void;
   onEnterExamHall?: (contestId: string) => void;
   onViewLeaderboard?: (contestId: string) => void;
+  onOpenStudyHub?: () => void;
   onLogout: () => void;
   lastRealtimeTick: number;
 }
@@ -102,6 +108,7 @@ export function AnalyticsPage({
   onUnlock100Package,
   onEnterExamHall,
   onViewLeaderboard,
+  onOpenStudyHub,
   onLogout,
   lastRealtimeTick,
 }: AnalyticsPageProps) {
@@ -110,21 +117,59 @@ export function AnalyticsPage({
   const [orders, setOrders] = useState<PaymentRecord[]>([]);
   const [activeTab, setActiveTab] = useState<ProfileSectionTab>('income');
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
-  const [copiedCode, setCopiedCode] = useState(false);
+  const [copiedField, setCopiedField] = useState<'code' | 'link' | null>(null);
+  const [certAttemptId, setCertAttemptId] = useState<string | null>(null);
+  const [admitContestId, setAdmitContestId] = useState<string | null>(null);
+  const [programInfo, setProgramInfo] = useState<{
+    levelPercents: number[];
+    sponsorEnabled: boolean;
+    sponsorPercent: number;
+    incomeShareEnabled: boolean;
+    incomeSharePercents: number[];
+    studentRewardPkg30Inr: number;
+    studentRewardPkg50Inr: number;
+    studentRewardPkg100Inr: number;
+  }>({
+    levelPercents: [5, 7, 10],
+    sponsorEnabled: true,
+    sponsorPercent: 5,
+    incomeShareEnabled: true,
+    incomeSharePercents: [6, 6, 6],
+    studentRewardPkg30Inr: 5,
+    studentRewardPkg50Inr: 8,
+    studentRewardPkg100Inr: 15,
+  });
   const [loading, setLoading] = useState(false);
 
   const loadProfileData = useCallback(async () => {
     if (!user) return;
     setLoading(true);
     try {
-      const [analyticsRes, ordersRes, referralRes] = await Promise.all([
+      const [analyticsRes, ordersRes, referralRes, progRes] = await Promise.all([
         api.analytics.me(),
         api.payments.myOrders(),
         api.referrals.me().catch(() => null),
+        api.referrals.program().catch(() => null),
       ]);
       setData(analyticsRes);
       setOrders(ordersRes.orders);
       if (referralRes) setReferral(referralRes);
+      const cfg = referralRes?.config ?? progRes;
+      if (cfg) {
+        setProgramInfo({
+          levelPercents: Array.isArray(cfg.levelPercents) && cfg.levelPercents.length > 0 ? cfg.levelPercents : [5, 7, 10],
+          sponsorEnabled: cfg.sponsorEnabled !== false,
+          sponsorPercent: typeof cfg.sponsorPercent === 'number' ? cfg.sponsorPercent : 5,
+          incomeShareEnabled: cfg.incomeShareEnabled !== false,
+          incomeSharePercents:
+            Array.isArray(cfg.incomeSharePercents) && cfg.incomeSharePercents.length > 0
+              ? cfg.incomeSharePercents.slice(0, cfg.incomeShareMaxLevels || cfg.incomeSharePercents.length)
+              : [6, 6, 6],
+          studentRewardPkg30Inr: typeof cfg.studentRewardPkg30Inr === 'number' ? cfg.studentRewardPkg30Inr : 5,
+          studentRewardPkg50Inr: typeof cfg.studentRewardPkg50Inr === 'number' ? cfg.studentRewardPkg50Inr : 8,
+          studentRewardPkg100Inr: typeof cfg.studentRewardPkg100Inr === 'number' ? cfg.studentRewardPkg100Inr : 15,
+        });
+      }
     } catch {
       // ignore transient network errors
     } finally {
@@ -141,15 +186,33 @@ export function AnalyticsPage({
     [user]
   );
 
-  async function handleCopyReferralCode(code: string) {
-    if (!code) return;
+  async function handleCopyReferralValue(value: string, field: 'code' | 'link') {
+    if (!value) return;
     try {
-      await navigator.clipboard.writeText(code);
-      setCopiedCode(true);
-      window.setTimeout(() => setCopiedCode(false), 1800);
+      await navigator.clipboard.writeText(value);
+      setCopiedField(field);
+      window.setTimeout(() => setCopiedField(null), 1800);
     } catch {
       // ignore clipboard errors
     }
+  }
+
+  async function handleShareReferralLink(code: string, inviteUrl: string) {
+    if (!code || !inviteUrl) return;
+    const shareText = `Join India's Best Scholarship (IBS) using my Referral Code ${code} & compete in live quiz contests! ${inviteUrl}`;
+    if (typeof navigator !== 'undefined' && navigator.share) {
+      try {
+        await navigator.share({
+          title: "India's Best Scholarship — Refer & Earn",
+          text: shareText,
+          url: inviteUrl,
+        });
+        return;
+      } catch {
+        // fallback to copy
+      }
+    }
+    await handleCopyReferralValue(shareText, 'link');
   }
 
   if (!user) {
@@ -200,8 +263,20 @@ export function AnalyticsPage({
   const rankRewardInr = referral?.totalRankRewardInr ?? 0;
   const totalEarnedInr = referralIncomeInr + rankRewardInr;
   const activeRankTitle = referral?.currentRankTitle || user.currentRankTitle || 'Member';
+  const accountTier = referral?.accountTier ?? user.accountTier ?? 'none';
   const isReferralUnlocked = Boolean(referral?.referralUnlocked ?? user.referralUnlocked);
   const myReferralCode = isReferralUnlocked ? (referral?.referralCode || user.referralCode || '') : '';
+  const referralInviteUrl =
+    typeof window !== 'undefined' && isReferralUnlocked && myReferralCode
+      ? `${window.location.origin}/?ref=${encodeURIComponent(myReferralCode)}`
+      : '';
+  const activeSponsorPct = programInfo.sponsorEnabled ? programInfo.sponsorPercent : 0;
+  const tier1Pct = programInfo.levelPercents[0] ?? 5;
+  const tier2Pct = programInfo.levelPercents[1] ?? 7;
+  const tier3Pct = programInfo.levelPercents[2] ?? 10;
+  const maxTierPct = Math.max(10, activeSponsorPct, tier1Pct, tier2Pct, tier3Pct);
+  const total3TierPct = Number((activeSponsorPct + tier1Pct + tier2Pct + tier3Pct).toFixed(2));
+  const incomeShareSummary = programInfo.incomeSharePercents.join('% · ');
   const ledgerEntries = referral?.ledger ?? [];
   const scholarshipStatuses = data?.scholarshipStatuses ?? [];
 
@@ -254,6 +329,7 @@ export function AnalyticsPage({
               </div>
               <p className="text-[11px] sm:text-xs text-[#bfdbfe] truncate">
                 {user.email}
+                {user.phone ? ` · +91 ${user.phone}` : ''}
               </p>
               <p className="text-[11px] sm:text-xs text-[#93c5fd] truncate">
                 {user.state || 'All India'}
@@ -269,7 +345,17 @@ export function AnalyticsPage({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {onOpenStudyHub && (
+              <button
+                type="button"
+                onClick={onOpenStudyHub}
+                className="min-h-[44px] px-3.5 py-2 rounded-full border border-[#5a9bff]/70 bg-[#0d1c7a] hover:brightness-110 text-xs sm:text-sm font-bold text-[#7dd3fc] inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+              >
+                <BookOpen className="w-4 h-4 shrink-0" />
+                <span>Study Hub</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={onGoPractice}
@@ -289,12 +375,12 @@ export function AnalyticsPage({
           </div>
         </div>
 
-        {/* Referral Code & Rank Quick Strip */}
+        {/* Referral Code & Tier Quick Strip */}
         {myReferralCode ? (
           <div className="ibs-ref-winbox border-[#2d9bff] px-3 py-2 flex flex-wrap items-center justify-between gap-2">
             <div className="min-w-0">
               <p className="text-[10px] sm:text-xs font-semibold text-[#9fc5ff]">
-                Your Referral Code · Rank #{data?.summary.globalRank ?? '--'}
+                {accountTier === 'student' ? 'Student Referral Code' : 'Official Associate Code'} · Rank #{data?.summary.globalRank ?? '--'}
               </p>
               <p className="font-mono text-sm sm:text-base font-extrabold text-[#ffd34d] tracking-wider tabular-nums">
                 {myReferralCode}
@@ -303,10 +389,10 @@ export function AnalyticsPage({
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => void handleCopyReferralCode(myReferralCode)}
+                onClick={() => void handleCopyReferralValue(myReferralCode, 'code')}
                 className="min-h-[40px] px-3 py-1.5 rounded-full border border-[#5a9bff] bg-[#0d1c7a] hover:brightness-110 text-xs font-bold text-white inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
               >
-                {copiedCode ? (
+                {copiedField === 'code' ? (
                   <>
                     <Check className="w-3.5 h-3.5 text-[#4ade80]" />
                     <span className="text-[#4ade80]">Copied</span>
@@ -323,7 +409,7 @@ export function AnalyticsPage({
                 onClick={onOpenRewards}
                 className="min-h-[40px] px-3 py-1.5 rounded-full ibs-ref-join-3 text-xs font-bold whitespace-nowrap cursor-pointer"
               >
-                Refer &amp; Earn →
+                Gifts &amp; Wallet →
               </button>
             </div>
           </div>
@@ -336,7 +422,7 @@ export function AnalyticsPage({
                   Referral Link Locked · Rank #{data?.summary.globalRank ?? '--'}
                 </p>
                 <p className="text-xs font-bold text-white truncate">
-                  Buy ₹100 Diamond Package to unlock your referral link
+                  Join ₹30/₹50 (Student Coins) or ₹100 (Associate Cash) to unlock
                 </p>
               </div>
             </div>
@@ -345,7 +431,7 @@ export function AnalyticsPage({
               onClick={onUnlock100Package ?? onOpenRewards}
               className="min-h-[40px] px-3.5 py-1.5 rounded-full ibs-ref-join-3 text-xs font-bold whitespace-nowrap cursor-pointer"
             >
-              Unlock ₹100 Pack →
+              Unlock Package →
             </button>
           </div>
         )}
@@ -453,13 +539,13 @@ export function AnalyticsPage({
                     </p>
                   </div>
 
-                  {/* Direct Exam Hall Entry & Leaderboard Buttons */}
+                  {/* Direct Exam Hall Entry, Admit Card & Leaderboard Buttons */}
                   <div className="flex flex-wrap items-center gap-2 pt-0.5">
                     {st.canEnterExam && onEnterExamHall && (
                       <button
                         type="button"
                         onClick={() => onEnterExamHall(st.contestId)}
-                        className="stage-btn-gold flex-1 min-w-[180px] min-h-[42px] px-4 py-2 text-xs sm:text-sm font-black inline-flex items-center justify-center gap-1.5"
+                        className="stage-btn-gold flex-1 min-w-[170px] min-h-[42px] px-4 py-2 text-xs sm:text-sm font-black inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
                       >
                         <Rocket className="w-4 h-4 shrink-0" />
                         <span>
@@ -469,11 +555,21 @@ export function AnalyticsPage({
                         </span>
                       </button>
                     )}
+                    {(st.canEnterExam || st.paymentStatus === 'paid') && (
+                      <button
+                        type="button"
+                        onClick={() => setAdmitContestId(st.contestId)}
+                        className="stage-btn min-h-[42px] px-3.5 py-2 text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                      >
+                        <Ticket className="w-3.5 h-3.5 text-[#7dd3fc] shrink-0" />
+                        <span>Admit Card</span>
+                      </button>
+                    )}
                     {onViewLeaderboard && (
                       <button
                         type="button"
                         onClick={() => onViewLeaderboard(st.contestId)}
-                        className="stage-btn min-h-[42px] px-3.5 py-2 text-xs font-bold inline-flex items-center justify-center gap-1.5"
+                        className="stage-btn min-h-[42px] px-3.5 py-2 text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
                       >
                         <Trophy className="w-3.5 h-3.5 text-[#ffd34d] shrink-0" />
                         <span>Leaderboard</span>
@@ -536,7 +632,7 @@ export function AnalyticsPage({
                 ₹{walletBalanceInr.toLocaleString('en-IN')}
               </p>
               <p className="text-[10.5px] sm:text-xs font-semibold text-[#86efac] tabular-nums mt-0.5">
-                Check-in Bonus Coins: ₹{bonusBalanceInr.toLocaleString('en-IN')} ({checkinDaysCount}/50d · Contest Entry Only · Non-Withdrawable)
+                Reward &amp; Bonus Coins: ₹{bonusBalanceInr.toLocaleString('en-IN')} ({checkinDaysCount}/50d · Re-Entry &amp; Gifts · Non-Withdrawable)
               </p>
             </div>
           </div>
@@ -550,7 +646,7 @@ export function AnalyticsPage({
               onClick={onOpenRewards}
               className="ibs-ref-join-3 min-h-[36px] px-3.5 py-1 rounded-full text-[11px] sm:text-xs font-bold whitespace-nowrap cursor-pointer"
             >
-              Withdraw / Refer →
+              Withdraw / Gifts →
             </button>
           </div>
         </div>
@@ -558,7 +654,7 @@ export function AnalyticsPage({
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 sm:gap-3">
           <div className="ibs-ref-winbox border-[#22c55e]/80 p-2 sm:p-3 text-center">
             <p className="text-[10px] sm:text-xs font-semibold text-[#86efac]">
-              Bonus Coins (Entry)
+              Reward Coins (Gifts/Entry)
             </p>
             <p className="text-sm sm:text-lg font-extrabold text-[#4ade80] tabular-nums mt-0.5">
               ₹{bonusBalanceInr.toLocaleString('en-IN')}
@@ -593,6 +689,225 @@ export function AnalyticsPage({
                 ({referral?.directReferralsCount ?? 0} dir)
               </span>
             </p>
+          </div>
+        </div>
+      </section>
+
+      {/* 2B. Refer & Earn Box (Shifted to User Account Page) */}
+      <section aria-label="Refer and Earn Outreach Program" className="pt-4 sm:pt-5">
+        <div className="ibs-ref-card ibs-ref-card-3 relative pt-6 sm:pt-6 pb-3.5 sm:pb-4 px-2.5 sm:px-5 space-y-3">
+          <div className="absolute -top-3.5 left-1/2 -translate-x-1/2 z-10 ibs-ref-chip-3 w-max max-w-[92%] rounded-full px-3 sm:px-5 py-1 text-[10px] sm:text-xs font-extrabold text-[#1f1200] inline-flex items-center justify-center gap-1.5 text-center leading-tight shadow-[0_0_16px_rgba(245,158,11,0.85)]">
+            <Gift className="w-3.5 h-3.5 shrink-0" />
+            <span>Refer &amp; Earn · Shape India&apos;s Future</span>
+          </div>
+
+          {/* Header & Primary Action CTA */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <img
+                src={refFeatRewardsImg}
+                alt="Education Outreach Rewards Trophy"
+                referrerPolicy="no-referrer"
+                className="w-10 h-9 sm:w-12 sm:h-10 object-contain shrink-0"
+              />
+              <div className="min-w-0">
+                <h2 className="text-sm sm:text-lg font-extrabold text-white leading-tight text-balance">
+                  Get Up to <span className="italic text-[#ffd84a] tabular-nums">{total3TierPct}%</span> Education Outreach Rewards
+                </h2>
+                <p className="text-[11px] sm:text-xs text-[#fde68a] leading-snug">
+                  {isReferralUnlocked && myReferralCode
+                    ? accountTier === 'student'
+                      ? `Student Code: ${myReferralCode} · Earn ₹${programInfo.studentRewardPkg30Inr}–₹${programInfo.studentRewardPkg100Inr} Coins (Re-Entry & Gifts) · ₹100 unlocks Cash Withdrawal`
+                      : `Official Associate Code: ${myReferralCode} · Full Level Cash Income & UPI/Bank Withdrawal Unlocked`
+                    : '₹30/₹50 unlocks Student Gifts & Re-Entry Link · ₹100 unlocks Full Official Associate Cash Income'}
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={isReferralUnlocked ? onOpenRewards : onUnlock100Package ?? onOpenRewards}
+              className="ibs-ref-join-3 min-h-[40px] sm:min-h-[44px] rounded-full px-4 py-2 text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 hover:brightness-105 active:translate-y-[1px] transition-all cursor-pointer"
+            >
+              <span>
+                {isReferralUnlocked ? 'Open Gifts & Team' : 'Unlock Referral Link'}
+              </span>
+              <span aria-hidden="true">→</span>
+            </button>
+          </div>
+
+          {/* Direct Referral Invite Link & Share Controls inside Account */}
+          {isReferralUnlocked && myReferralCode ? (
+            <div className="stage-subcard p-3 space-y-2 border-[#38bdf8]/45">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-[10px] font-mono text-[#b9c3ff] uppercase">
+                    Your Personal Invite Link
+                  </p>
+                  <p className="font-mono text-xs text-white break-all">{referralInviteUrl}</p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleCopyReferralValue(myReferralCode, 'code')}
+                  className="stage-btn min-h-[38px] px-3 py-1.5 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  {copiedField === 'code' ? (
+                    <Check className="w-3.5 h-3.5 text-[#4ade80]" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5 text-[#ffd45a]" />
+                  )}
+                  <span>{copiedField === 'code' ? 'Code Copied' : `Copy ${myReferralCode}`}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleCopyReferralValue(referralInviteUrl, 'link')}
+                  className="stage-btn-gold min-h-[38px] px-3.5 py-1.5 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  {copiedField === 'link' ? (
+                    <Check className="w-3.5 h-3.5" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                  <span>{copiedField === 'link' ? 'Link Copied' : 'Copy Invite Link'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleShareReferralLink(myReferralCode, referralInviteUrl)}
+                  className="stage-btn min-h-[38px] px-3.5 py-1.5 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Share2 className="w-3.5 h-3.5 text-[#7dd3fc]" />
+                  <span>Share Invite</span>
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="stage-subcard p-3 border-[#f59e0b]/50 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <Lock className="w-4 h-4 text-[#ffd45a] shrink-0" />
+                <p className="text-xs text-[#dbeafe]">
+                  Complete a ₹30/₹50 package for Student Referral Coins, or ₹100 for Official Associate Cash Income.
+                </p>
+              </div>
+            </div>
+          )}
+
+          {/* Sponsor + 3-Level Escalating Commission Chart */}
+          <div className={`grid grid-cols-2 ${programInfo.sponsorEnabled ? 'sm:grid-cols-4' : 'sm:grid-cols-3'} gap-1.5 sm:gap-2.5`}>
+            {[
+              ...(programInfo.sponsorEnabled
+                ? [
+                    {
+                      key: 'sponsor',
+                      title: 'Sponsor Income',
+                      pct: activeSponsorPct,
+                      sub: 'Direct Referrer Bonus',
+                      borderCls: 'border-[#22c55e]',
+                      accentHex: '#4ade80',
+                      textCls: 'text-[#86efac]',
+                    },
+                  ]
+                : []),
+              {
+                key: 'level-1',
+                title: getReferralLevelTitle(1),
+                pct: tier1Pct,
+                sub: 'Level 1 · Direct Invite',
+                borderCls: 'border-[#2d9bff]',
+                accentHex: '#38bdf8',
+                textCls: 'text-[#7dd3fc]',
+              },
+              {
+                key: 'level-2',
+                title: getReferralLevelTitle(2),
+                pct: tier2Pct,
+                sub: 'Level 2 · 2nd Tier Team',
+                borderCls: 'border-[#a855f7]',
+                accentHex: '#c084fc',
+                textCls: 'text-[#e9d5ff]',
+              },
+              {
+                key: 'level-3',
+                title: getReferralLevelTitle(3),
+                pct: tier3Pct,
+                sub: 'Level 3 · 3rd Tier Team',
+                borderCls: 'border-[#f59e0b]',
+                accentHex: '#fbbf24',
+                textCls: 'text-[#fde68a]',
+              },
+            ].map((tier) => {
+              const barPct = Math.max(18, Math.min(100, Math.round((tier.pct / maxTierPct) * 100)));
+              return (
+                <div
+                  key={tier.key}
+                  className={`ibs-ref-winbox ${tier.borderCls} p-2 sm:p-3 text-left space-y-1.5`}
+                >
+                  <div className="flex items-start justify-between gap-1">
+                    <span className={`text-[10px] sm:text-xs font-bold ${tier.textCls} leading-tight`}>
+                      {tier.title}
+                    </span>
+                    <span className="text-[10px] sm:text-xs font-semibold text-white/75 tabular-nums whitespace-nowrap shrink-0">
+                      ₹{tier.pct}/₹100
+                    </span>
+                  </div>
+
+                  <p className="text-xl sm:text-3xl font-extrabold text-white tabular-nums leading-none">
+                    {tier.pct}%
+                  </p>
+
+                  <svg
+                    viewBox="0 0 100 6"
+                    preserveAspectRatio="none"
+                    aria-hidden="true"
+                    className="w-full h-1.5 rounded-full overflow-hidden block"
+                  >
+                    <rect x="0" y="0" width="100" height="6" fill="rgba(255,255,255,0.12)" />
+                    <rect x="0" y="0" width={barPct} height="6" fill={tier.accentHex} />
+                  </svg>
+
+                  <p className="text-[9.5px] sm:text-[11px] font-medium text-[#cbd5ff] truncate">
+                    {tier.sub}
+                  </p>
+                </div>
+              );
+            })}
+          </div>
+
+          {programInfo.incomeShareEnabled && programInfo.incomeSharePercents.length > 0 && (
+            <div className="w-full stage-subcard px-3 py-2 border-[#c084fc]/50 flex flex-wrap items-center justify-between gap-2 text-left">
+              <div className="min-w-0">
+                <p className="text-[11px] sm:text-xs font-extrabold text-[#e9d5ff]">
+                  Team Monthly Income Royalty · {programInfo.incomeSharePercents.length} Levels ({incomeShareSummary}%)
+                </p>
+                <p className="text-[10px] sm:text-[11px] text-[#cbd5ff]">
+                  Official Associates (₹100 Package) automatically receive {programInfo.incomeSharePercents[0] ?? 6}% team income share across {programInfo.incomeSharePercents.length} levels.
+                </p>
+              </div>
+              <span className="text-[11px] font-mono font-black text-[#ffd84a] whitespace-nowrap">
+                {programInfo.incomeSharePercents.map((p, i) => `L${i + 1}:${p}%`).join(' · ')}
+              </span>
+            </div>
+          )}
+
+          {/* 2-Tier Summary Strip: Student vs Official Associate */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div className="stage-subcard p-2.5 border-[#38bdf8]/45 text-left">
+              <p className="text-[11px] font-extrabold text-[#7dd3fc]">
+                Student Tier (₹30 / ₹50 Package · Direct Level 1)
+              </p>
+              <p className="text-[10px] text-[#dbeafe] leading-snug mt-0.5">
+                Direct Referral Coins: ₹{programInfo.studentRewardPkg30Inr}/₹{programInfo.studentRewardPkg50Inr}/₹{programInfo.studentRewardPkg100Inr} for Contest Re-Entry &amp; Student Gifts (Withdrawal Locked)
+              </p>
+            </div>
+            <div className="stage-subcard p-2.5 border-[#4ade80]/45 text-left">
+              <p className="text-[11px] font-extrabold text-[#86efac]">
+                Official Associate (₹100 Package · Multi-Level)
+              </p>
+              <p className="text-[10px] text-[#dcfce7] leading-snug mt-0.5">
+                Full Sponsor + Level Income + Team Share + Rank Bonuses · Instant UPI / Bank Withdrawal Unlocked
+              </p>
+            </div>
           </div>
         </div>
       </section>
@@ -746,7 +1061,13 @@ export function AnalyticsPage({
             <div className="divide-y divide-[#6e96ff]/35">
               {ledgerEntries.map((item) => {
                 const label =
-                  item.entryType === 'sponsor_income'
+                  item.entryType === 'student_referral_reward'
+                    ? 'Student Referral Reward (Bonus Coins)'
+                    : item.entryType === 'gift_claim'
+                    ? `Student Gift Claimed (${item.contestTitle || 'Gift Store'})`
+                    : item.entryType === 'gift_refund'
+                    ? `Gift Claim Refunded (${item.contestTitle || 'Gift Store'})`
+                    : item.entryType === 'sponsor_income'
                     ? `Sponsor Income (${item.percent}%)`
                     : item.entryType === 'income_override'
                     ? `Team Income Share L${item.level} (${item.percent}%)`
@@ -983,15 +1304,22 @@ export function AnalyticsPage({
                         {a.title}
                       </p>
                       <p className="text-[10.5px] sm:text-xs text-[#93c5fd] capitalize">
-                        {a.mode}
+                        {a.mode} · {a.timeTakenSec}s
                       </p>
                     </div>
-                    <div className="flex items-center gap-3 font-mono text-xs tabular-nums shrink-0">
+                    <div className="flex items-center gap-2.5 font-mono text-xs tabular-nums shrink-0">
                       <span className="text-white font-bold">
                         {a.score}/{a.maxScore}
                       </span>
                       <span className="text-[#4ade80] font-bold">{a.accuracy}%</span>
-                      <span className="text-[#bfdbfe]">{a.timeTakenSec}s</span>
+                      <button
+                        type="button"
+                        onClick={() => setCertAttemptId(a._id)}
+                        className="min-h-[34px] px-2.5 py-1 rounded-full border border-[#ffd34d]/60 bg-[#0d1c7a] hover:brightness-110 text-[11px] font-sans font-bold text-[#ffd34d] inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                      >
+                        <Award className="w-3 h-3 shrink-0" />
+                        <span>Certificate</span>
+                      </button>
                     </div>
                   </div>
                 ))}
@@ -1050,6 +1378,14 @@ export function AnalyticsPage({
           </div>
         </section>
       )}
+      <DigitalCertificateModal
+        attemptId={certAttemptId}
+        onClose={() => setCertAttemptId(null)}
+      />
+      <DigitalAdmitCardModal
+        contestId={admitContestId}
+        onClose={() => setAdmitContestId(null)}
+      />
     </div>
   );
 }

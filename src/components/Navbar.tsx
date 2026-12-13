@@ -23,7 +23,8 @@ interface NavbarProps {
 const MENU_NAV: Array<{ id: AppView; label: string }> = [
   { id: 'overview', label: 'Home' },
   { id: 'practice', label: 'Free Practice' },
-  { id: 'academic', label: 'Academic (Class 7–12)' },
+  { id: 'academic', label: 'Academic (Class 5–12)' },
+  { id: 'studyhub', label: 'Study Hub · Alerts & Batches' },
   { id: 'leaderboard', label: 'Live Leaderboard' },
   { id: 'rewards', label: 'Refer & Rewards' },
   { id: 'analytics', label: 'Profile & Analytics' },

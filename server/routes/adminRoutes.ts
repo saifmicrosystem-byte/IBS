@@ -1,6 +1,9 @@
 import { Router } from 'express';
+import { desc, eq } from 'drizzle-orm';
 import { z } from 'zod';
-import { db } from '../repositories/dataStore.js';
+import { pgDb } from '../../src/db/index.ts';
+import { scholarshipAlerts, schoolBatchMembers, schoolBatches } from '../../src/db/schema.ts';
+import { db, normalizePhoneNumber } from '../repositories/dataStore.js';
 import { AuthenticatedRequest, requireAdmin, requireAuth, sanitizeInput } from '../middleware/auth.js';
 import { realtimeHub } from '../services/realtimeService.js';
 import {
@@ -427,7 +430,7 @@ router.post('/tts-cache/pregenerate', async (req, res) => {
     const body = sanitizeInput(req.body || {});
     const schema = z.object({
       contestId: z.string().trim().min(1),
-      lang: z.enum(['en', 'hi', 'bn', 'as', 'or', 'ta', 'te']).default('hi'),
+      lang: z.enum(['en', 'hi', 'bn', 'as', 'or', 'ta', 'te', 'sat']).default('hi'),
     });
     const parsed = schema.safeParse(body);
     if (!parsed.success) {
@@ -1040,6 +1043,231 @@ router.get('/reports/transactions', async (req, res) => {
     });
   } catch {
     res.status(500).json({ error: 'Failed to generate daily transaction report' });
+  }
+});
+
+const adminAlertSchema = z.object({
+  title: z.string().trim().min(4).max(160),
+  organizer: z.string().trim().min(2).max(120),
+  eligibleClasses: z.string().trim().min(2).max(80),
+  benefitSummary: z.string().trim().min(3).max(160),
+  deadlineText: z.string().trim().min(2).max(80),
+  category: z.enum(['Government', 'Olympiad', 'Merit Exam']).default('Government'),
+  applyUrl: z
+    .string()
+    .trim()
+    .url()
+    .refine((u) => u.startsWith('https://') || u.startsWith('http://'), 'URL must use http(s)'),
+  highlights: z.string().trim().max(300).default(''),
+  isActive: z.boolean().default(true),
+});
+
+router.get('/scholarship-alerts', async (_req, res) => {
+  try {
+    const rows = await pgDb
+      .select()
+      .from(scholarshipAlerts)
+      .orderBy(desc(scholarshipAlerts.id));
+    res.json({
+      alerts: rows.map((r) => ({
+        ...r,
+        createdAt: r.createdAt instanceof Date ? r.createdAt.toISOString() : String(r.createdAt),
+      })),
+    });
+  } catch {
+    res.status(500).json({ error: 'Failed to load scholarship alerts' });
+  }
+});
+
+router.post('/scholarship-alerts', async (req, res) => {
+  try {
+    const body = sanitizeInput(req.body);
+    const parsed = adminAlertSchema.safeParse(body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid scholarship alert payload' });
+      return;
+    }
+    const [created] = await pgDb.insert(scholarshipAlerts).values(parsed.data).returning();
+    res.status(201).json({
+      alert: {
+        ...created,
+        createdAt: created.createdAt instanceof Date ? created.createdAt.toISOString() : String(created.createdAt),
+      },
+    });
+  } catch {
+    res.status(500).json({ error: 'Failed to create scholarship alert' });
+  }
+});
+
+router.patch('/scholarship-alerts/:id', async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({ error: 'Invalid alert ID' });
+      return;
+    }
+    const body = sanitizeInput(req.body);
+    const parsed = adminAlertSchema.partial().safeParse(body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid alert update' });
+      return;
+    }
+    const [updated] = await pgDb
+      .update(scholarshipAlerts)
+      .set(parsed.data)
+      .where(eq(scholarshipAlerts.id, id))
+      .returning();
+    if (!updated) {
+      res.status(404).json({ error: 'Scholarship alert not found' });
+      return;
+    }
+    res.json({ alert: updated });
+  } catch {
+    res.status(500).json({ error: 'Failed to update scholarship alert' });
+  }
+});
+
+router.delete('/scholarship-alerts/:id', async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({ error: 'Invalid alert ID' });
+      return;
+    }
+    const deleted = await pgDb
+      .delete(scholarshipAlerts)
+      .where(eq(scholarshipAlerts.id, id))
+      .returning({ id: scholarshipAlerts.id });
+    if (deleted.length === 0) {
+      res.status(404).json({ error: 'Scholarship alert not found' });
+      return;
+    }
+    res.json({ deleted: true });
+  } catch {
+    res.status(500).json({ error: 'Failed to delete scholarship alert' });
+  }
+});
+
+router.get('/school-batches', async (_req, res) => {
+  try {
+    const [batches, members] = await Promise.all([
+      pgDb.select().from(schoolBatches).orderBy(desc(schoolBatches.id)),
+      pgDb.select().from(schoolBatchMembers),
+    ]);
+    const countMap = new Map<number, number>();
+    for (const m of members) {
+      countMap.set(m.batchId, (countMap.get(m.batchId) || 0) + 1);
+    }
+    res.json({
+      batches: batches.map((b) => ({
+        ...b,
+        membersCount: countMap.get(b.id) || 0,
+        createdAt: b.createdAt instanceof Date ? b.createdAt.toISOString() : String(b.createdAt),
+      })),
+    });
+  } catch {
+    res.status(500).json({ error: 'Failed to fetch school batches' });
+  }
+});
+
+router.get('/promoters', async (_req, res) => {
+  try {
+    const list = await db.promoters.listAll();
+    res.json({ promoters: list });
+  } catch {
+    res.status(500).json({ error: 'Failed to load promoters list' });
+  }
+});
+
+router.post('/promoters', async (req: AuthenticatedRequest, res) => {
+  try {
+    const body = sanitizeInput(req.body || {});
+    const schema = z.object({
+      identifier: z.string().trim().min(3, 'Enter promoter email or mobile number').max(120),
+      label: z.string().trim().max(100).optional(),
+    });
+    const parsed = schema.safeParse(body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid promoter details' });
+      return;
+    }
+
+    const raw = parsed.data.identifier.trim();
+    let email = '';
+    let phone = '';
+
+    if (raw.includes('@')) {
+      const emailCheck = z.string().email('Enter a valid email address').safeParse(raw);
+      if (!emailCheck.success) {
+        res.status(400).json({ error: 'Enter a valid email address or 10-digit mobile number' });
+        return;
+      }
+      email = raw.toLowerCase();
+    } else {
+      phone = normalizePhoneNumber(raw);
+      if (!phone) {
+        res.status(400).json({ error: 'Enter a valid email address or 10-digit Indian mobile number' });
+        return;
+      }
+    }
+
+    const promoter = await db.promoters.createOrEnable({
+      email,
+      phone,
+      label: parsed.data.label,
+      addedBy: req.user?.email || 'admin',
+    });
+    const list = await db.promoters.listAll();
+    res.status(201).json({ promoter, promoters: list });
+  } catch {
+    res.status(500).json({ error: 'Failed to add promoter pass' });
+  }
+});
+
+router.patch('/promoters/:id', async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({ error: 'Invalid promoter ID' });
+      return;
+    }
+    const body = sanitizeInput(req.body || {});
+    const schema = z.object({
+      isActive: z.boolean(),
+    });
+    const parsed = schema.safeParse(body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid status payload' });
+      return;
+    }
+    const updated = await db.promoters.toggleActive(id, parsed.data.isActive);
+    if (!updated) {
+      res.status(404).json({ error: 'Promoter not found' });
+      return;
+    }
+    const list = await db.promoters.listAll();
+    res.json({ promoter: updated, promoters: list });
+  } catch {
+    res.status(500).json({ error: 'Failed to update promoter status' });
+  }
+});
+
+router.delete('/promoters/:id', async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({ error: 'Invalid promoter ID' });
+      return;
+    }
+    const deleted = await db.promoters.delete(id);
+    if (!deleted) {
+      res.status(404).json({ error: 'Promoter not found' });
+      return;
+    }
+    const list = await db.promoters.listAll();
+    res.json({ deleted: true, promoters: list });
+  } catch {
+    res.status(500).json({ error: 'Failed to delete promoter' });
   }
 });
 

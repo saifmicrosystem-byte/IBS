@@ -1,6 +1,18 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Check, ChevronDown, Coins, Copy, Gift, Lock, Share2, Wallet, X } from 'lucide-react';
+import {
+  Award,
+  Bell,
+  BookOpen,
+  Check,
+  ChevronDown,
+  ClipboardCheck,
+  Coins,
+  School,
+  ShieldCheck,
+  Wallet,
+} from 'lucide-react';
 import { api } from '../lib/api';
+import { CertificateVerifierModal } from './CredentialModals';
 import refGlobeImg from '../assets/images/ref_globe.png';
 import refFlagHiImg from '../assets/images/ref_flag_hi.png';
 import refFlagEnImg from '../assets/images/ref_flag_en.png';
@@ -26,8 +38,14 @@ import {
   STAGE_I18N,
   type LangCode,
 } from '../lib/i18n';
-import { getReferralLevelTitle } from '../lib/referralLevels';
-import type { AppView, Contest, DailyCheckinStatus, PlatformStats, UserProfile } from '../types';
+import type {
+  AppView,
+  Contest,
+  DailyCheckinStatus,
+  PlatformStats,
+  UserProfile,
+  WinnersWallEntry,
+} from '../types';
 
 interface OverviewPageProps {
   stats: PlatformStats | null;
@@ -39,6 +57,7 @@ interface OverviewPageProps {
   onChangeLang: (lang: LangCode) => void;
   onChangeState: (state: string) => void;
   onNavigate: (view: AppView) => void;
+  onOpenStudyHub?: (tab: 'mistakes' | 'revision' | 'alerts' | 'batches') => void;
   onSelectContest: (contest: Contest) => void;
   onOpenAuth: () => void;
   onOpenCameraCheck: () => void;
@@ -63,6 +82,7 @@ export function OverviewPage({
   onChangeLang,
   onChangeState,
   onNavigate,
+  onOpenStudyHub,
   onSelectContest,
   onOpenAuth,
   onOpenCameraCheck,
@@ -71,23 +91,6 @@ export function OverviewPage({
 }: OverviewPageProps) {
   const t = STAGE_I18N[lang];
   const [moreLangOpen, setMoreLangOpen] = useState(false);
-  const [levelPercents, setLevelPercents] = useState<number[]>([5, 7, 10]);
-  const [sponsorEnabled, setSponsorEnabled] = useState(true);
-  const [sponsorPercent, setSponsorPercent] = useState(5);
-  const [incomeShareEnabled, setIncomeShareEnabled] = useState(true);
-  const [incomeSharePercents, setIncomeSharePercents] = useState<number[]>([6, 6, 6]);
-  const [referralModalOpen, setReferralModalOpen] = useState(false);
-  const [pendingReferralAfterAuth, setPendingReferralAfterAuth] = useState(false);
-  const [resolvedReferralCode, setResolvedReferralCode] = useState('');
-  const [resolvedReferralUnlocked, setResolvedReferralUnlocked] = useState<boolean | null>(null);
-  const [resolvedAccountTier, setResolvedAccountTier] = useState<'none' | 'student' | 'associate'>(
-    user?.accountTier || 'none'
-  );
-  const [studentRewardPkg30, setStudentRewardPkg30] = useState(5);
-  const [studentRewardPkg50, setStudentRewardPkg50] = useState(8);
-  const [studentRewardPkg100, setStudentRewardPkg100] = useState(15);
-  const [loadingReferral, setLoadingReferral] = useState(false);
-  const [copiedField, setCopiedField] = useState<'code' | 'link' | null>(null);
 
   const [checkinStatus, setCheckinStatus] = useState<DailyCheckinStatus | null>(null);
   const [checkinClaiming, setCheckinClaiming] = useState(false);
@@ -96,67 +99,17 @@ export function OverviewPage({
   const [coinAnimNonce, setCoinAnimNonce] = useState(0);
   const [showCoinBurst, setShowCoinBurst] = useState(false);
   const [walletPopActive, setWalletPopActive] = useState(false);
-
-  useEffect(() => {
-    let active = true;
-    void api.referrals
-      .program()
-      .then((prog) => {
-        if (!active) return;
-        if (Array.isArray(prog.levelPercents) && prog.levelPercents.length >= 1) {
-          setLevelPercents(prog.levelPercents);
-        }
-        if (typeof prog.sponsorEnabled === 'boolean') {
-          setSponsorEnabled(prog.sponsorEnabled);
-        }
-        if (typeof prog.sponsorPercent === 'number') {
-          setSponsorPercent(prog.sponsorPercent);
-        }
-        if (typeof prog.incomeShareEnabled === 'boolean') {
-          setIncomeShareEnabled(prog.incomeShareEnabled);
-        }
-        if (Array.isArray(prog.incomeSharePercents) && prog.incomeSharePercents.length > 0) {
-          setIncomeSharePercents(prog.incomeSharePercents.slice(0, prog.incomeShareMaxLevels || prog.incomeSharePercents.length));
-        }
-        if (typeof prog.studentRewardPkg30Inr === 'number') setStudentRewardPkg30(prog.studentRewardPkg30Inr);
-        if (typeof prog.studentRewardPkg50Inr === 'number') setStudentRewardPkg50(prog.studentRewardPkg50Inr);
-        if (typeof prog.studentRewardPkg100Inr === 'number') setStudentRewardPkg100(prog.studentRewardPkg100Inr);
-      })
-      .catch(() => undefined);
-    return () => {
-      active = false;
-    };
-  }, [lastRealtimeTick]);
-
-  useEffect(() => {
-    if (!user) {
-      setResolvedReferralCode('');
-      setResolvedReferralUnlocked(null);
-      setResolvedAccountTier('none');
-      return;
-    }
-    setResolvedReferralUnlocked(Boolean(user.referralUnlocked));
-    setResolvedReferralCode(user.referralUnlocked && user.referralCode ? user.referralCode : '');
-    setResolvedAccountTier(user.accountTier || (user.referralUnlocked ? 'associate' : 'none'));
-    let active = true;
-    void api.referrals
-      .me()
-      .then((dash) => {
-        if (!active) return;
-        setResolvedReferralUnlocked(Boolean(dash.referralUnlocked));
-        setResolvedReferralCode(dash.referralUnlocked && dash.referralCode ? dash.referralCode : '');
-        setResolvedAccountTier(dash.accountTier || 'none');
-      })
-      .catch(() => undefined);
-    return () => {
-      active = false;
-    };
-  }, [user, lastRealtimeTick]);
+  const [winnersWall, setWinnersWall] = useState<WinnersWallEntry[]>([]);
+  const [verifyCertCode, setVerifyCertCode] = useState<string | null>(null);
 
   const loadCheckinStatus = useCallback(async () => {
     try {
-      const status = await api.referrals.checkinStatus();
+      const [status, wallRes] = await Promise.all([
+        api.referrals.checkinStatus(),
+        api.studyHub.getWinnersWall().catch(() => null),
+      ]);
       setCheckinStatus(status);
+      if (wallRes?.winners) setWinnersWall(wallRes.winners.slice(0, 6));
     } catch {
       // ignore transient error
     }
@@ -201,85 +154,6 @@ export function OverviewPage({
     setPendingCheckinAfterAuth(false);
     void handleClaimDailyCheckin();
   }, [user, pendingCheckinAfterAuth, handleClaimDailyCheckin]);
-
-  useEffect(() => {
-    if (!user || !pendingReferralAfterAuth) return;
-    setPendingReferralAfterAuth(false);
-    setReferralModalOpen(true);
-    setLoadingReferral(true);
-    void api.referrals
-      .me()
-      .then((dash) => {
-        setResolvedReferralUnlocked(Boolean(dash.referralUnlocked));
-        setResolvedReferralCode(dash.referralUnlocked && dash.referralCode ? dash.referralCode : '');
-        setResolvedAccountTier(dash.accountTier || 'none');
-      })
-      .catch(() => undefined)
-      .finally(() => setLoadingReferral(false));
-  }, [user, pendingReferralAfterAuth]);
-
-  function handleReferBadgeClick() {
-    if (!user) {
-      setPendingReferralAfterAuth(true);
-      onOpenAuth();
-      return;
-    }
-    setReferralModalOpen(true);
-    setLoadingReferral(true);
-    void api.referrals
-      .me()
-      .then((dash) => {
-        setResolvedReferralUnlocked(Boolean(dash.referralUnlocked));
-        setResolvedReferralCode(dash.referralUnlocked && dash.referralCode ? dash.referralCode : '');
-        setResolvedAccountTier(dash.accountTier || 'none');
-      })
-      .catch(() => undefined)
-      .finally(() => setLoadingReferral(false));
-  }
-
-  const isReferralUnlocked = Boolean(resolvedReferralUnlocked ?? user?.referralUnlocked);
-  const activeReferralCode = isReferralUnlocked ? (resolvedReferralCode || user?.referralCode || '') : '';
-  const referralInviteUrl =
-    typeof window !== 'undefined' && isReferralUnlocked && activeReferralCode
-      ? `${window.location.origin}/?ref=${encodeURIComponent(activeReferralCode)}`
-      : '';
-
-  async function handleCopyReferral(value: string, type: 'code' | 'link') {
-    if (!value) return;
-    try {
-      await navigator.clipboard.writeText(value);
-      setCopiedField(type);
-      window.setTimeout(() => setCopiedField(null), 2000);
-    } catch {
-      // ignore clipboard errors
-    }
-  }
-
-  async function handleShareReferral() {
-    if (!activeReferralCode || !referralInviteUrl) return;
-    const shareText = `Join India's Best Scholarship (IBS) using my Referral Code ${activeReferralCode} & compete in live quiz contests! ${referralInviteUrl}`;
-    if (typeof navigator !== 'undefined' && navigator.share) {
-      try {
-        await navigator.share({
-          title: "India's Best Scholarship — Refer & Earn",
-          text: shareText,
-          url: referralInviteUrl,
-        });
-        return;
-      } catch {
-        // fallback to copy
-      }
-    }
-    await handleCopyReferral(shareText, 'link');
-  }
-
-  const activeSponsorPct = sponsorEnabled ? sponsorPercent : 0;
-  const tier1Pct = levelPercents[0] ?? 5;
-  const tier2Pct = levelPercents[1] ?? 7;
-  const tier3Pct = levelPercents[2] ?? 10;
-  const maxTierPct = Math.max(10, activeSponsorPct, tier1Pct, tier2Pct, tier3Pct);
-  const total3TierPct = Number((activeSponsorPct + tier1Pct + tier2Pct + tier3Pct).toFixed(2));
-  const incomeShareSummary = incomeSharePercents.join('% · ');
 
   const sortedContests = [...contests]
     .sort((a, b) => a.entryFeeInr - b.entryFeeInr)
@@ -352,9 +226,6 @@ export function OverviewPage({
   ];
 
   const displayContests = sortedContests.length > 0 ? sortedContests : fallbackPackages;
-  const diamondContest =
-    displayContests.find((c) => c.entryFeeInr >= 100) ?? displayContests[displayContests.length - 1];
-  const isDiamondPending = diamondContest?.paymentStatus === 'pending_approval';
 
   const totalPoolFormatted = stats
     ? stats.totalPrizePool >= 10000000
@@ -828,196 +699,6 @@ export function OverviewPage({
         </button>
       </section>
 
-      {/* 5B. Refer Others Badge + 3-Level Education Outreach Rewards Showcase */}
-      <section aria-label="Education Outreach Rewards Program" className="pt-4 sm:pt-5">
-        <div className="ibs-ref-card ibs-ref-card-3 pt-6 sm:pt-6 pb-3.5 sm:pb-4 px-2.5 sm:px-5 space-y-3">
-          {/* Interactive Overlapping Crown Badge */}
-          <button
-            type="button"
-            onClick={handleReferBadgeClick}
-            className="absolute -top-3.5 sm:-top-3.5 left-1/2 -translate-x-1/2 z-10 ibs-ref-chip-3 w-max max-w-[92%] rounded-full px-3 sm:px-5 py-1 text-[10px] sm:text-xs font-extrabold text-[#1f1200] inline-flex items-center justify-center gap-1.5 text-center leading-tight shadow-[0_0_16px_rgba(245,158,11,0.85)] hover:brightness-110 transition-all cursor-pointer"
-          >
-            <Gift className="w-3.5 h-3.5 shrink-0" />
-            <span>Refer others to help shape India&apos;s future.</span>
-          </button>
-
-          {/* Header & Primary Action CTA */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <img
-                src={refFeatRewardsImg}
-                alt="Education Outreach Rewards Trophy"
-                referrerPolicy="no-referrer"
-                className="w-10 h-9 sm:w-12 sm:h-10 object-contain shrink-0"
-              />
-              <div className="min-w-0">
-                <h2 className="text-sm sm:text-lg font-extrabold text-white leading-tight text-balance">
-                  Get Up to <span className="italic text-[#ffd84a] tabular-nums">{total3TierPct}%</span> Education Outreach Rewards
-                </h2>
-                <p className="text-[11px] sm:text-xs text-[#fde68a] leading-snug">
-                  {user
-                    ? isReferralUnlocked && activeReferralCode
-                      ? resolvedAccountTier === 'student'
-                        ? `Student Code: ${activeReferralCode} · Earn ₹${studentRewardPkg30}–₹${studentRewardPkg100} Coins for Re-Entry & Gifts · ₹100 unlocks Cash Withdrawal`
-                        : `Associate Code: ${activeReferralCode} · Cash Income & Bank/UPI Withdrawal Unlocked`
-                      : isDiamondPending
-                      ? '⏳ Package UTR pending Admin approval · Link unlocks right after verification'
-                      : '₹30/₹50 unlocks Student Gifts & Re-Entry Link · ₹100 unlocks Full Associate Cash Income'
-                    : '₹30/₹50 Students win Referral Gifts & Re-Entry · ₹100 Associates earn Cash Income'}
-                </p>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={handleReferBadgeClick}
-              className="ibs-ref-join-3 min-h-[40px] sm:min-h-[44px] rounded-full px-4 py-2 text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 hover:brightness-105 active:translate-y-[1px] transition-all"
-            >
-              <span>
-                {!user
-                  ? 'Refer & Sign Up'
-                  : isReferralUnlocked
-                  ? 'Get Referral Link'
-                  : 'Unlock Referral Link'}
-              </span>
-              <span aria-hidden="true">→</span>
-            </button>
-          </div>
-
-          {/* Sponsor + 3-Level Escalating Commission Chart (5% + 5% -> 7% -> 10%) */}
-          <div className={`grid grid-cols-2 ${sponsorEnabled ? 'sm:grid-cols-4' : 'sm:grid-cols-3'} gap-1.5 sm:gap-2.5`}>
-            {[
-              ...(sponsorEnabled
-                ? [
-                    {
-                      key: 'sponsor',
-                      title: 'Sponsor Income',
-                      pct: activeSponsorPct,
-                      sub: 'Direct Referrer Bonus',
-                      borderCls: 'border-[#22c55e]',
-                      accentHex: '#4ade80',
-                      textCls: 'text-[#86efac]',
-                    },
-                  ]
-                : []),
-              {
-                key: 'level-1',
-                title: getReferralLevelTitle(1),
-                pct: tier1Pct,
-                sub: 'Level 1 · Direct Invite',
-                borderCls: 'border-[#2d9bff]',
-                accentHex: '#38bdf8',
-                textCls: 'text-[#7dd3fc]',
-              },
-              {
-                key: 'level-2',
-                title: getReferralLevelTitle(2),
-                pct: tier2Pct,
-                sub: 'Level 2 · 2nd Tier Team',
-                borderCls: 'border-[#a855f7]',
-                accentHex: '#c084fc',
-                textCls: 'text-[#e9d5ff]',
-              },
-              {
-                key: 'level-3',
-                title: getReferralLevelTitle(3),
-                pct: tier3Pct,
-                sub: 'Level 3 · 3rd Tier Team',
-                borderCls: 'border-[#f59e0b]',
-                accentHex: '#fbbf24',
-                textCls: 'text-[#fde68a]',
-              },
-            ].map((tier) => {
-              const barPct = Math.max(18, Math.min(100, Math.round((tier.pct / maxTierPct) * 100)));
-              return (
-                <button
-                  key={tier.key}
-                  type="button"
-                  onClick={handleReferBadgeClick}
-                  className={`ibs-ref-winbox ${tier.borderCls} p-2 sm:p-3 text-left space-y-1.5 hover:brightness-110 transition-all cursor-pointer`}
-                >
-                  <div className="flex items-start justify-between gap-1">
-                    <span className={`text-[10px] sm:text-xs font-bold ${tier.textCls} leading-tight`}>
-                      {tier.title}
-                    </span>
-                    <span className="text-[10px] sm:text-xs font-semibold text-white/75 tabular-nums whitespace-nowrap shrink-0">
-                      ₹{tier.pct}/₹100
-                    </span>
-                  </div>
-
-                  <p className="text-xl sm:text-3xl font-extrabold text-white tabular-nums leading-none">
-                    {tier.pct}%
-                  </p>
-
-                  {/* Proportional Commission Chart Bar */}
-                  <svg
-                    viewBox="0 0 100 6"
-                    preserveAspectRatio="none"
-                    aria-hidden="true"
-                    className="w-full h-1.5 rounded-full overflow-hidden block"
-                  >
-                    <rect x="0" y="0" width="100" height="6" fill="rgba(255,255,255,0.12)" />
-                    <rect x="0" y="0" width={barPct} height="6" fill={tier.accentHex} />
-                  </svg>
-
-                  <p className="text-[9.5px] sm:text-[11px] font-medium text-[#cbd5ff] truncate">
-                    {tier.sub}
-                  </p>
-                </button>
-              );
-            })}
-          </div>
-
-          {incomeShareEnabled && incomeSharePercents.length > 0 && (
-            <button
-              type="button"
-              onClick={handleReferBadgeClick}
-              className="w-full stage-subcard px-3 py-2 border-[#c084fc]/50 flex flex-wrap items-center justify-between gap-2 text-left hover:brightness-110 transition-all cursor-pointer"
-            >
-              <div className="min-w-0">
-                <p className="text-[11px] sm:text-xs font-extrabold text-[#e9d5ff]">
-                  Team Monthly Income Royalty · {incomeSharePercents.length} Levels ({incomeShareSummary}%)
-                </p>
-                <p className="text-[10px] sm:text-[11px] text-[#cbd5ff]">
-                  Official Associates (₹100 Package) automatically receive {incomeSharePercents[0] ?? 6}% team income share across {incomeSharePercents.length} levels.
-                </p>
-              </div>
-              <span className="text-[11px] font-mono font-black text-[#ffd84a] whitespace-nowrap">
-                {incomeSharePercents.map((p, i) => `L${i + 1}:${p}%`).join(' · ')}
-              </span>
-            </button>
-          )}
-
-          {/* 2-Tier Summary Strip: Student vs Official Associate */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={handleReferBadgeClick}
-              className="stage-subcard p-2.5 border-[#38bdf8]/45 text-left hover:brightness-110 transition-all cursor-pointer"
-            >
-              <p className="text-[11px] font-extrabold text-[#7dd3fc]">
-                Student Tier (₹30 / ₹50 Package)
-              </p>
-              <p className="text-[10px] text-[#dbeafe] leading-snug mt-0.5">
-                Unlock Referral Link · Earn ₹{studentRewardPkg30}/₹{studentRewardPkg50}/₹{studentRewardPkg100} Reward Coins for Contest Re-Entry &amp; Student Gifts (Withdrawal Locked)
-              </p>
-            </button>
-            <button
-              type="button"
-              onClick={handleReferBadgeClick}
-              className="stage-subcard p-2.5 border-[#4ade80]/45 text-left hover:brightness-110 transition-all cursor-pointer"
-            >
-              <p className="text-[11px] font-extrabold text-[#86efac]">
-                Official Associate (₹100 Package)
-              </p>
-              <p className="text-[10px] text-[#dcfce7] leading-snug mt-0.5">
-                Full Sponsor + Level Income + Team Share + Rank Bonuses · Instant UPI / Bank Withdrawal Unlocked
-              </p>
-            </button>
-          </div>
-        </div>
-      </section>
-
       {/* 6. Four-Column Reference Stats Bar */}
       <section aria-label="Platform metrics" className="ibs-ref-bar px-1.5 sm:px-3 py-2 sm:py-3">
         <div className="grid grid-cols-4 divide-x divide-[#96aaff]/40">
@@ -1103,176 +784,155 @@ export function OverviewPage({
         </div>
       </section>
 
-      {/* Referral Link & Invite Modal (opens for signed-in users immediately or right after sign-up) */}
-      {referralModalOpen && user && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="home-referral-modal-title"
-          className="fixed inset-0 z-50 bg-[#030620]/85 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
-          onClick={() => setReferralModalOpen(false)}
-        >
-          <div
-            className="stage-card w-full max-w-md p-5 sm:p-6 space-y-4 text-left"
-            onClick={(e) => e.stopPropagation()}
+      {/* 7. Student Study Hub, Alerts & School Batch Shortcuts */}
+      <section aria-label="Study and Alerts Hub" className="ibs-ref-card ibs-ref-card-1 p-3 sm:p-4 space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <h2 className="text-xs sm:text-sm font-extrabold text-white truncate">
+              Study, Exam Alerts &amp; School Batch Hub
+            </h2>
+            <p className="text-[10px] sm:text-xs text-[#bfdbfe] truncate">
+              Class 5–12 Formulas · Mistakes Notebook · Govt Scholarships · Teacher Batches
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => (onOpenStudyHub ? onOpenStudyHub('revision') : onNavigate('studyhub'))}
+            className="text-[11px] font-bold text-[#ffd34d] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-10 h-10 rounded-xl bg-[#f5c542]/15 border border-[#f5c542] text-[#ffd45a] flex items-center justify-center shrink-0">
-                  <Gift className="w-5 h-5" />
-                </div>
-                <div className="min-w-0">
-                  <h3
-                    id="home-referral-modal-title"
-                    className="stage-heading font-display text-base sm:text-lg font-black leading-snug"
-                  >
-                    Refer others to help shape India&apos;s future.
-                  </h3>
-                  <p className="text-[11px] text-[#cbd5ff] leading-snug">
-                    {sponsorEnabled ? `Sponsor: ${activeSponsorPct}% · ` : ''}
-                    {getReferralLevelTitle(1)}: {tier1Pct}% · {getReferralLevelTitle(2)}: {tier2Pct}% · {getReferralLevelTitle(3)}: {tier3Pct}%
-                    {incomeShareEnabled && incomeSharePercents.length > 0
-                      ? ` · Team Share: ${incomeSharePercents[0]}% × ${incomeSharePercents.length}L`
-                      : ''}
-                  </p>
-                </div>
-              </div>
+            Open Hub →
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 sm:gap-2">
+          {[
+            {
+              tab: 'revision' as const,
+              title: '5–12 Formulas',
+              sub: 'Chapter Vault',
+              icon: BookOpen,
+              cls: 'border-[#38bdf8]/60 text-[#7dd3fc]',
+            },
+            {
+              tab: 'mistakes' as const,
+              title: 'Mistake Notes',
+              sub: 'Revise Wrong Qs',
+              icon: ClipboardCheck,
+              cls: 'border-[#c084fc]/60 text-[#e9d5ff]',
+            },
+            {
+              tab: 'alerts' as const,
+              title: 'Exam Alerts',
+              sub: 'NMMS · NSP · SOF',
+              icon: Bell,
+              cls: 'border-[#fbbf24]/60 text-[#ffd34d]',
+            },
+            {
+              tab: 'batches' as const,
+              title: 'School Batch',
+              sub: 'Teacher Code',
+              icon: School,
+              cls: 'border-[#4ade80]/60 text-[#86efac]',
+            },
+          ].map((tile) => {
+            const Icon = tile.icon;
+            return (
               <button
+                key={tile.tab}
                 type="button"
-                onClick={() => setReferralModalOpen(false)}
-                aria-label="Close referral popup"
-                className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white shrink-0"
+                onClick={() => (onOpenStudyHub ? onOpenStudyHub(tile.tab) : onNavigate('studyhub'))}
+                className={`ibs-ref-winbox ${tile.cls} p-2.5 text-left flex items-center gap-2 hover:brightness-110 transition-all cursor-pointer`}
               >
-                <X className="w-4 h-4" />
+                <Icon className="w-4 h-4 shrink-0" />
+                <div className="min-w-0 leading-tight">
+                  <p className="text-[11px] sm:text-xs font-extrabold text-white truncate">
+                    {tile.title}
+                  </p>
+                  <p className="text-[9.5px] sm:text-[10.5px] opacity-90 truncate">{tile.sub}</p>
+                </div>
               </button>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* 8. Verified Scholarship Winners Wall */}
+      <section aria-label="Verified Scholarship Winners Wall" className="ibs-ref-bar p-3 sm:p-4 space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <Award className="w-4 h-4 text-[#ffd34d] shrink-0" />
+            <div className="min-w-0">
+              <h2 className="text-xs sm:text-sm font-extrabold text-white truncate">
+                Verified Scholarship Winners Wall
+              </h2>
+              <p className="text-[10px] sm:text-xs text-[#bfdbfe] truncate">
+                QR-authenticated merit rankers &amp; level qualifiers
+              </p>
             </div>
+          </div>
 
-            {loadingReferral ? (
-              <div className="stage-subcard p-4 text-center text-xs text-[#b9c3ff]">
-                Checking your package &amp; referral tier...
-              </div>
-            ) : !isReferralUnlocked || !activeReferralCode ? (
-              <div className="space-y-3">
-                <div className="stage-subcard p-4 border-[#f59e0b]/60 space-y-2">
-                  <div className="flex items-center gap-2 text-[#ffd45a]">
-                    <Lock className="w-4 h-4 shrink-0" />
-                    <p className="text-xs sm:text-sm font-extrabold">
-                      Referral Link Locked (Any Paid Package Unlocks)
-                    </p>
-                  </div>
-                  <p className="text-xs text-[#dbeafe] leading-relaxed">
-                    {isDiamondPending
-                      ? 'Your package UTR is pending Admin approval. Your referral link & code will unlock automatically as soon as it is verified.'
-                      : `Purchase ₹30 or ₹50 to unlock your Student Referral Link (earn ₹${studentRewardPkg30}–₹${studentRewardPkg100} Reward Coins for Contest Re-Entry & Student Gifts), OR purchase ₹100 to become an Official Associate with full multi-level cash income & UPI/Bank withdrawal.`}
-                  </p>
-                </div>
+          <button
+            type="button"
+            onClick={() => onNavigate('leaderboard')}
+            className="stage-btn min-h-[34px] px-3 py-1 text-[11px] font-bold text-[#ffd34d] whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            Winners Wall &amp; Verify →
+          </button>
+        </div>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    setReferralModalOpen(false);
-                    if (diamondContest) {
-                      onSelectContest(diamondContest);
-                    }
-                  }}
-                  className="stage-btn-gold w-full min-h-[44px] px-4 py-2.5 rounded-full text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-1.5"
-                >
-                  <span>
-                    {isDiamondPending
-                      ? 'Check Package Approval Status →'
-                      : 'Choose ₹30, ₹50 or ₹100 Package →'}
-                  </span>
-                </button>
-              </div>
-            ) : (
-              <div className="space-y-3">
-                <div
-                  className={`stage-subcard p-3 text-xs leading-relaxed ${
-                    resolvedAccountTier === 'student'
-                      ? 'border-[#38bdf8]/60 bg-[#0ea5e9]/10 text-[#bae6fd]'
-                      : 'border-[#4ade80]/60 bg-[#16a34a]/10 text-[#dcfce7]'
-                  }`}
-                >
-                  {resolvedAccountTier === 'student' ? (
-                    <>
-                      <strong className="text-[#7dd3fc]">Student Referrer Active:</strong> Earn{' '}
-                      <strong className="text-[#ffd45a]">
-                        ₹{studentRewardPkg30} / ₹{studentRewardPkg50} / ₹{studentRewardPkg100}
-                      </strong>{' '}
-                      Reward Coins per invite for Contest Re-Entry &amp; Student Gifts. Upgrade to ₹100 anytime to unlock Cash Withdrawal &amp; Level Income.
-                    </>
-                  ) : (
-                    <>
-                      <strong className="text-[#86efac]">Official Associate Active:</strong> Full Sponsor, Multi-Level Commissions, Team Share, Rank Bonuses &amp; UPI/Bank Withdrawal unlocked!
-                    </>
-                  )}
-                </div>
-
-                <div className="stage-subcard p-3.5 flex items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="text-[11px] font-semibold text-[#b9c3ff]">Your Referral Code</p>
-                    <p className="font-mono text-lg font-black text-[#ffd45a] tracking-wider truncate">
-                      {activeReferralCode}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => void handleCopyReferral(activeReferralCode, 'code')}
-                    className="stage-btn min-h-[40px] px-3.5 py-2 text-xs inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
-                  >
-                    {copiedField === 'code' ? (
-                      <Check className="w-3.5 h-3.5 text-[#4ade80]" />
-                    ) : (
-                      <Copy className="w-3.5 h-3.5 text-[#ffd45a]" />
-                    )}
-                    <span>{copiedField === 'code' ? 'Copied' : 'Copy Code'}</span>
-                  </button>
-                </div>
-
-                <div className="stage-subcard p-3.5 space-y-2">
-                  <p className="text-[11px] font-semibold text-[#b9c3ff]">Personal Invite Link</p>
-                  <p className="font-mono text-xs text-white break-all bg-[#050a3a]/80 border border-white/10 rounded-lg px-2.5 py-2">
-                    {referralInviteUrl}
-                  </p>
-                  <div className="grid grid-cols-2 gap-2 pt-0.5">
-                    <button
-                      type="button"
-                      onClick={() => void handleCopyReferral(referralInviteUrl, 'link')}
-                      className="stage-btn-gold min-h-[42px] px-3 py-2 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
-                    >
-                      {copiedField === 'link' ? (
-                        <Check className="w-3.5 h-3.5" />
-                      ) : (
-                        <Copy className="w-3.5 h-3.5" />
-                      )}
-                      <span>{copiedField === 'link' ? 'Link Copied' : 'Copy Link'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleShareReferral()}
-                      className="stage-btn min-h-[42px] px-3 py-2 text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
-                    >
-                      <Share2 className="w-3.5 h-3.5 text-[#7dd3fc]" />
-                      <span>Share Invite</span>
-                    </button>
-                  </div>
-                </div>
-              </div>
-            )}
-
+        {winnersWall.length === 0 ? (
+          <div className="rounded-xl bg-[#050a3a]/70 border border-[#3d6bff]/40 p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="text-[#dbeafe]">
+              Complete any paid contest to earn your Rank &amp; QR-Verified Merit Certificate on the Wall!
+            </span>
             <button
               type="button"
-              onClick={() => {
-                setReferralModalOpen(false);
-                onNavigate('rewards');
-              }}
-              className="w-full min-h-[44px] px-4 py-2.5 rounded-full bg-gradient-to-b from-[#22c55e] to-[#15803d] border border-[#86efac] text-white text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-1.5 hover:brightness-105 transition-all"
+              onClick={() => onNavigate('leaderboard')}
+              className="text-xs font-bold text-[#ffd34d] hover:underline whitespace-nowrap"
             >
-              <span>Open Rewards, Gifts &amp; Wallet →</span>
+              Verify Certificate ID →
             </button>
           </div>
-        </div>
-      )}
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            {winnersWall.map((w) => (
+              <div
+                key={w.attemptId}
+                className="rounded-xl bg-[#050a3a]/75 border border-[#5a9bff]/45 p-2.5 flex items-center justify-between gap-2"
+              >
+                <div className="min-w-0">
+                  <p className="text-xs font-extrabold text-white truncate flex items-center gap-1">
+                    <ShieldCheck className="w-3.5 h-3.5 text-[#4ade80] shrink-0" />
+                    <span className="truncate">{w.userName}</span>
+                  </p>
+                  <p className="text-[10px] text-[#93c5fd] truncate">
+                    {w.state} · L{w.level} Rank #{w.rank} · {w.score}/{w.maxScore}
+                  </p>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {w.scholarshipAwardInr > 0 && (
+                    <span className="font-mono text-xs font-black text-[#4ade80] tabular-nums">
+                      ₹{w.scholarshipAwardInr.toLocaleString('en-IN')}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setVerifyCertCode(w.certCode)}
+                    className="min-h-[30px] px-2.5 py-0.5 rounded-full border border-[#ffd34d]/60 bg-[#0d1c7a] text-[10.5px] font-bold text-[#ffd34d] whitespace-nowrap cursor-pointer hover:brightness-110"
+                  >
+                    Verify QR
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <CertificateVerifierModal
+        certCode={verifyCertCode}
+        onClose={() => setVerifyCertCode(null)}
+      />
     </div>
   );
 }

@@ -13,10 +13,12 @@ import {
   RefreshCw,
   ShieldCheck,
   Smartphone,
+  Ticket,
   Wallet,
   Zap,
 } from 'lucide-react';
 import { api } from '../lib/api';
+import { DigitalAdmitCardModal } from './CredentialModals';
 import { getTierFromFee } from './StageEmblem';
 import type { Contest, PaymentRecord, PaymentSettings, UserProfile } from '../types';
 
@@ -58,6 +60,7 @@ export function ContestPaymentPage({
   const [useBonusCoins, setUseBonusCoins] = useState(true);
   const [useWithdrawableToo, setUseWithdrawableToo] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [admitOpen, setAdmitOpen] = useState(false);
   const [error, setError] = useState('');
   const [localPayment, setLocalPayment] = useState<PaymentRecord | null>(null);
   const [serverStatus, setServerStatus] = useState<{
@@ -519,18 +522,28 @@ export function ContestPaymentPage({
                 </div>
               </div>
 
-              <button
-                type="button"
-                onClick={() => onEnterApprovedExam(contest)}
-                className="stage-btn-gold w-full min-h-[50px] px-5 py-3 text-sm font-black inline-flex items-center justify-center gap-2"
-              >
-                <Award className="w-4 h-4 shrink-0" />
-                <span>
-                  {contest.hasSubmitted
-                    ? 'View Result / Package Arena →'
-                    : 'Enter Paid Scholarship Exam →'}
-                </span>
-              </button>
+              <div className="flex flex-col sm:flex-row gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => onEnterApprovedExam(contest)}
+                  className="stage-btn-gold flex-1 min-h-[50px] px-5 py-3 text-sm font-black inline-flex items-center justify-center gap-2 whitespace-nowrap"
+                >
+                  <Award className="w-4 h-4 shrink-0" />
+                  <span>
+                    {contest.hasSubmitted
+                      ? 'View Result / Package Arena →'
+                      : 'Enter Paid Scholarship Exam →'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAdmitOpen(true)}
+                  className="stage-btn min-h-[50px] px-4 py-3 text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                >
+                  <Ticket className="w-4 h-4 text-[#7dd3fc] shrink-0" />
+                  <span>Admit Card</span>
+                </button>
+              </div>
             </div>
           ) : isPending ? (
             <div className="my-auto py-4 space-y-5">
@@ -814,6 +827,10 @@ export function ContestPaymentPage({
           )}
         </section>
       </div>
+      <DigitalAdmitCardModal
+        contestId={admitOpen ? contest._id : null}
+        onClose={() => setAdmitOpen(false)}
+      />
     </div>
   );
 }

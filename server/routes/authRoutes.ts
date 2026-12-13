@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
-import { db } from '../repositories/dataStore.js';
+import { db, normalizePhoneNumber } from '../repositories/dataStore.js';
 import { env } from '../config/env.js';
 import { adminAuth } from '../lib/firebase-admin.ts';
 import { getOrCreateUser } from '../../src/db/users.ts';
@@ -18,16 +18,23 @@ const router = Router();
 const registerSchema = z.object({
   name: z.string().trim().min(2, 'Name must be at least 2 characters').max(80),
   state: z.string().trim().min(2, 'Please select your state').max(80),
+  phone: z.string().trim().min(10, 'Valid 10-digit mobile number required').max(20),
   email: z.string().trim().email('Valid email address required').max(120),
   password: z.string().min(6, 'Password must be at least 6 characters').max(100),
   institution: z.string().trim().max(100).optional(),
   referralCode: z.string().trim().max(24).optional(),
 });
 
-const loginSchema = z.object({
-  email: z.string().trim().email('Valid email address required'),
-  password: z.string().min(1, 'Password is required'),
-});
+const loginSchema = z
+  .object({
+    identifier: z.string().trim().min(3, 'Enter your email or mobile number').max(120).optional(),
+    email: z.string().trim().max(120).optional(),
+    password: z.string().min(1, 'Password is required'),
+  })
+  .refine((data) => Boolean((data.identifier || data.email || '').trim()), {
+    message: 'Email or mobile number is required',
+    path: ['identifier'],
+  });
 
 const firebaseSyncSchema = z.object({
   state: z.string().trim().max(80).optional(),
@@ -49,6 +56,7 @@ function serializeUser(u: {
   _id: string;
   name: string;
   email: string;
+  phone?: string;
   role: string;
   state?: string;
   institution?: string;
@@ -62,12 +70,14 @@ function serializeUser(u: {
   checkinDaysCount?: number;
   lastCheckinDateIst?: string;
   currentRankTitle?: string;
+  isPromoter?: boolean;
 }) {
   const referralUnlocked = Boolean(u.referralUnlocked);
   return {
     id: u._id,
     name: u.name,
     email: u.email,
+    phone: u.phone || '',
     role: u.role,
     state: u.state || '',
     institution: u.institution || u.state || '',
@@ -81,6 +91,7 @@ function serializeUser(u: {
     checkinDaysCount: u.checkinDaysCount ?? 0,
     lastCheckinDateIst: u.lastCheckinDateIst || '',
     currentRankTitle: u.currentRankTitle || 'Member',
+    isPromoter: Boolean(u.isPromoter),
   };
 }
 
@@ -114,13 +125,17 @@ router.post('/firebase', async (req, res) => {
     if (extra.referralCode && !pgUser.referredByUserId) {
       await bindReferralByCode(pgUser.id, extra.referralCode).catch(() => undefined);
     }
-    const referralAccess = await getUserReferralAccess(String(pgUser.id));
+    const [referralAccess, isPromoter] = await Promise.all([
+      getUserReferralAccess(String(pgUser.id)),
+      db.promoters.isUserPromoter(String(pgUser.id)),
+    ]);
 
     res.json({
       user: serializeUser({
         _id: String(pgUser.id),
         name: pgUser.name,
         email: pgUser.email,
+        phone: pgUser.phone || '',
         role: pgUser.role,
         state: pgUser.state,
         institution: pgUser.institution,
@@ -134,6 +149,7 @@ router.post('/firebase', async (req, res) => {
         checkinDaysCount: pgUser.checkinDaysCount,
         lastCheckinDateIst: pgUser.lastCheckinDateIst,
         currentRankTitle: pgUser.currentRankTitle,
+        isPromoter,
       }),
     });
   } catch (error) {
@@ -152,9 +168,21 @@ router.post('/register', async (req, res) => {
     }
 
     const email = parsed.data.email.toLowerCase();
+    const normalizedPhone = normalizePhoneNumber(parsed.data.phone);
+    if (!normalizedPhone) {
+      res.status(400).json({ error: 'Enter a valid 10-digit Indian mobile number' });
+      return;
+    }
+
     const existing = await db.users.findByEmail(email);
     if (existing) {
       res.status(409).json({ error: 'An account with this email already exists' });
+      return;
+    }
+
+    const existingPhone = await db.users.findByPhone(normalizedPhone);
+    if (existingPhone) {
+      res.status(409).json({ error: 'An account with this mobile number already exists' });
       return;
     }
 
@@ -162,6 +190,7 @@ router.post('/register', async (req, res) => {
     const user = await db.users.create({
       name: parsed.data.name,
       email,
+      phone: normalizedPhone,
       passwordHash,
       role: 'student',
       state: parsed.data.state,
@@ -173,7 +202,10 @@ router.post('/register', async (req, res) => {
     if (parsed.data.referralCode) {
       await bindReferralByCode(Number(user._id), parsed.data.referralCode).catch(() => undefined);
     }
-    const referralAccess = await getUserReferralAccess(user._id);
+    const [referralAccess, isPromoter] = await Promise.all([
+      getUserReferralAccess(user._id),
+      db.promoters.isUserPromoter(user._id),
+    ]);
 
     const token = signAuthToken({
       userId: user._id,
@@ -189,6 +221,7 @@ router.post('/register', async (req, res) => {
         referralUnlocked: referralAccess.unlocked,
         accountTier: referralAccess.accountTier,
         referralCode: referralAccess.referralCode,
+        isPromoter,
       }),
     });
   } catch {
@@ -205,15 +238,33 @@ router.post('/login', async (req, res) => {
       return;
     }
 
-    const user = await db.users.findByEmail(parsed.data.email.toLowerCase());
+    const rawIdentifier = (parsed.data.identifier || parsed.data.email || '').trim();
+    let user = null;
+
+    if (rawIdentifier.includes('@')) {
+      const emailCheck = z.string().email().safeParse(rawIdentifier);
+      if (!emailCheck.success) {
+        res.status(400).json({ error: 'Enter a valid email address or 10-digit mobile number' });
+        return;
+      }
+      user = await db.users.findByEmail(rawIdentifier.toLowerCase());
+    } else {
+      const normalizedPhone = normalizePhoneNumber(rawIdentifier);
+      if (!normalizedPhone) {
+        res.status(400).json({ error: 'Enter a valid email address or 10-digit mobile number' });
+        return;
+      }
+      user = await db.users.findByPhone(normalizedPhone);
+    }
+
     if (!user || !user.passwordHash) {
-      res.status(401).json({ error: 'Invalid email or password (try Google Sign-In if registered via Google)' });
+      res.status(401).json({ error: 'Invalid email/mobile or password (try Google Sign-In if registered via Google)' });
       return;
     }
 
     const match = await bcrypt.compare(parsed.data.password, user.passwordHash);
     if (!match) {
-      res.status(401).json({ error: 'Invalid email or password' });
+      res.status(401).json({ error: 'Invalid email/mobile or password' });
       return;
     }
 
@@ -224,7 +275,10 @@ router.post('/login', async (req, res) => {
       role: user.role,
     });
 
-    const referralAccess = await getUserReferralAccess(user._id);
+    const [referralAccess, isPromoter] = await Promise.all([
+      getUserReferralAccess(user._id),
+      db.promoters.isUserPromoter(user._id),
+    ]);
 
     res.json({
       token,
@@ -233,6 +287,7 @@ router.post('/login', async (req, res) => {
         referralUnlocked: referralAccess.unlocked,
         accountTier: referralAccess.accountTier,
         referralCode: referralAccess.referralCode,
+        isPromoter,
       }),
     });
   } catch {
@@ -247,13 +302,17 @@ router.get('/me', requireAuth, async (req: AuthenticatedRequest, res) => {
       res.status(404).json({ error: 'User not found' });
       return;
     }
-    const referralAccess = await getUserReferralAccess(user._id);
+    const [referralAccess, isPromoter] = await Promise.all([
+      getUserReferralAccess(user._id),
+      db.promoters.isUserPromoter(user._id),
+    ]);
     res.json({
       user: serializeUser({
         ...user,
         referralUnlocked: referralAccess.unlocked,
         accountTier: referralAccess.accountTier,
         referralCode: referralAccess.referralCode,
+        isPromoter,
       }),
     });
   } catch {

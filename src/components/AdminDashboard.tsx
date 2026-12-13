@@ -2,6 +2,7 @@ import { FormEvent, useCallback, useEffect, useState } from 'react';
 import {
   ArrowLeft,
   Award,
+  Bell,
   Calendar,
   CheckCircle2,
   Download,
@@ -12,9 +13,11 @@ import {
   Package,
   Plus,
   QrCode,
+  School,
   Search,
   Shield,
   Sparkles,
+  Ticket,
   Trash2,
   Truck,
   Upload,
@@ -31,9 +34,12 @@ import type {
   DifficultyLevel,
   PaymentRecord,
   PaymentSettings,
+  PromoterRecord,
   QuestionMode,
   QuizQuestion,
   ReferralSettingsConfig,
+  ScholarshipAlertItem,
+  SchoolBatchRecord,
   UserProfile,
   WithdrawalRequest,
 } from '../types';
@@ -70,7 +76,7 @@ export function AdminDashboard({
   const [authError, setAuthError] = useState('');
   const [authLoading, setAuthLoading] = useState(false);
 
-  const [tab, setTab] = useState<'questions' | 'contests' | 'payments' | 'referrals' | 'reports' | 'overview'>('questions');
+  const [tab, setTab] = useState<'questions' | 'contests' | 'payments' | 'referrals' | 'promoters' | 'reports' | 'studyhub' | 'overview'>('questions');
   const [overview, setOverview] = useState<{
     metrics: {
       totalQuestions: number;
@@ -185,6 +191,23 @@ export function AdminDashboard({
   const [reportData, setReportData] = useState<AdminTransactionReportData | null>(null);
   const [reportLoading, setReportLoading] = useState(false);
 
+  const [adminAlerts, setAdminAlerts] = useState<ScholarshipAlertItem[]>([]);
+  const [adminBatches, setAdminBatches] = useState<Array<Omit<SchoolBatchRecord, 'roster'>>>([]);
+  const [alTitle, setAlTitle] = useState('');
+  const [alOrganizer, setAlOrganizer] = useState('');
+  const [alClasses, setAlClasses] = useState('Class 5 to Class 12');
+  const [alBenefit, setAlBenefit] = useState('');
+  const [alDeadline, setAlDeadline] = useState('');
+  const [alCategory, setAlCategory] = useState<'Government' | 'Olympiad' | 'Merit Exam'>('Government');
+  const [alUrl, setAlUrl] = useState('https://scholarships.gov.in/');
+  const [alHighlights, setAlHighlights] = useState('');
+  const [savingAlert, setSavingAlert] = useState(false);
+
+  const [promotersList, setPromotersList] = useState<PromoterRecord[]>([]);
+  const [promoIdentifier, setPromoIdentifier] = useState('');
+  const [promoLabel, setPromoLabel] = useState('');
+  const [savingPromo, setSavingPromo] = useState(false);
+
   const isAdmin = user?.role === 'admin';
 
   useEffect(() => {
@@ -199,7 +222,7 @@ export function AdminDashboard({
   const loadAdminData = useCallback(async () => {
     if (!isAdmin) return;
     try {
-      const [ovRes, qRes, cRes, pRes, ttsRes, refRes, wRes] = await Promise.all([
+      const [ovRes, qRes, cRes, pRes, ttsRes, refRes, wRes, alertsRes, batchesRes, promoRes] = await Promise.all([
         api.admin.overview(),
         api.admin.listQuestions({ subject: filterSub, mode: filterMode, search: searchQ }),
         api.admin.listContests(),
@@ -207,7 +230,13 @@ export function AdminDashboard({
         api.admin.ttsCacheStats().catch(() => null),
         api.admin.referralOverview().catch(() => null),
         api.admin.listWithdrawals().catch(() => ({ withdrawals: [] })),
+        api.admin.scholarshipAlerts().catch(() => ({ alerts: [] })),
+        api.admin.schoolBatches().catch(() => ({ batches: [] })),
+        api.admin.promoters().catch(() => ({ promoters: [] })),
       ]);
+      setAdminAlerts(alertsRes.alerts);
+      setAdminBatches(batchesRes.batches);
+      setPromotersList(promoRes.promoters);
       setOverview(ovRes);
       setQuestions(qRes.questions);
       setContests(cRes.contests);
@@ -736,6 +765,112 @@ export function AdminDashboard({
     }
   }
 
+  async function handleCreateAlert(e: FormEvent) {
+    e.preventDefault();
+    setActionError('');
+    setActionMsg('');
+    setSavingAlert(true);
+    try {
+      await api.admin.createScholarshipAlert({
+        title: alTitle.trim(),
+        organizer: alOrganizer.trim(),
+        eligibleClasses: alClasses.trim(),
+        benefitSummary: alBenefit.trim(),
+        deadlineText: alDeadline.trim(),
+        category: alCategory,
+        applyUrl: alUrl.trim(),
+        highlights: alHighlights.trim(),
+        isActive: true,
+      });
+      setAlTitle('');
+      setAlOrganizer('');
+      setAlBenefit('');
+      setAlDeadline('');
+      setAlHighlights('');
+      setActionMsg('Scholarship alert published to Student Alerts Hub.');
+      await loadAdminData();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to create scholarship alert');
+    } finally {
+      setSavingAlert(false);
+    }
+  }
+
+  async function handleToggleAlertActive(alert: ScholarshipAlertItem) {
+    setActionError('');
+    setActionMsg('');
+    try {
+      await api.admin.updateScholarshipAlert(alert.id, { isActive: !alert.isActive });
+      setActionMsg(`${alert.title} is now ${!alert.isActive ? 'Active' : 'Paused'}.`);
+      await loadAdminData();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to update alert status');
+    }
+  }
+
+  async function handleDeleteAlert(id: number) {
+    setActionError('');
+    setActionMsg('');
+    try {
+      await api.admin.deleteScholarshipAlert(id);
+      setActionMsg('Scholarship alert deleted.');
+      await loadAdminData();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to delete alert');
+    }
+  }
+
+  async function handleAddPromoter(e: FormEvent) {
+    e.preventDefault();
+    setActionError('');
+    setActionMsg('');
+    if (!promoIdentifier.trim()) return;
+    setSavingPromo(true);
+    try {
+      const res = await api.admin.addPromoter({
+        identifier: promoIdentifier.trim(),
+        label: promoLabel.trim() || undefined,
+      });
+      setPromotersList(res.promoters);
+      setPromoIdentifier('');
+      setPromoLabel('');
+      setActionMsg('Promoter added! Unko ab kisi bhi paid exam hall me free entry mil jayegi.');
+      onDataChanged();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to add promoter');
+    } finally {
+      setSavingPromo(false);
+    }
+  }
+
+  async function handleTogglePromoter(promo: PromoterRecord) {
+    setActionError('');
+    setActionMsg('');
+    try {
+      const res = await api.admin.togglePromoter(promo.id, !promo.isActive);
+      setPromotersList(res.promoters);
+      setActionMsg(
+        `${promo.email || promo.phone} promoter pass is now ${!promo.isActive ? 'ACTIVE' : 'PAUSED'}.`
+      );
+      onDataChanged();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to update promoter status');
+    }
+  }
+
+  async function handleDeletePromoter(id: number) {
+    setActionError('');
+    setActionMsg('');
+    try {
+      const res = await api.admin.deletePromoter(id);
+      setPromotersList(res.promoters);
+      setActionMsg('Promoter removed from free exam pass list.');
+      onDataChanged();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to remove promoter');
+    }
+  }
+
   function getIstTodayStr(offsetDays = 0): string {
     const dt = new Date(Date.now() + offsetDays * 86400000);
     const parts = new Intl.DateTimeFormat('en-GB', {
@@ -1056,6 +1191,8 @@ export function AdminDashboard({
                   })(),
                 },
                 { id: 'reports', label: '📊 Daily Reports' },
+                { id: 'promoters', label: `🎟 Promoters (${promotersList.filter((p) => p.isActive).length})` },
+                { id: 'studyhub', label: '🔔 Alerts & Batches' },
                 { id: 'overview', label: 'Metrics' },
               ] as const
             ).map((item) => (
@@ -3307,6 +3444,318 @@ export function AdminDashboard({
               </div>
             </>
           )}
+        </div>
+      )}
+
+      {tab === 'studyhub' && (
+        <div className="space-y-4">
+          <form onSubmit={handleCreateAlert} className="stage-card p-5 space-y-3">
+            <div className="flex items-center gap-2">
+              <Bell className="w-4 h-4 text-[#ffd45a]" />
+              <h2 className="stage-heading font-display text-lg font-black">
+                Add All-India Scholarship / Olympiad Alert
+              </h2>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <input
+                type="text"
+                required
+                value={alTitle}
+                onChange={(e) => setAlTitle(e.target.value)}
+                placeholder="Scholarship Title (e.g. NTSE / State Merit Exam)"
+                className="stage-input px-3 py-2 text-xs"
+              />
+              <input
+                type="text"
+                required
+                value={alOrganizer}
+                onChange={(e) => setAlOrganizer(e.target.value)}
+                placeholder="Organizer (e.g. NCERT / Ministry of Education)"
+                className="stage-input px-3 py-2 text-xs"
+              />
+              <input
+                type="text"
+                required
+                value={alClasses}
+                onChange={(e) => setAlClasses(e.target.value)}
+                placeholder="Eligible Classes (e.g. Class 5 to Class 12)"
+                className="stage-input px-3 py-2 text-xs"
+              />
+              <input
+                type="text"
+                required
+                value={alBenefit}
+                onChange={(e) => setAlBenefit(e.target.value)}
+                placeholder="Benefit (e.g. ₹12,000 / year stipend)"
+                className="stage-input px-3 py-2 text-xs"
+              />
+              <input
+                type="text"
+                required
+                value={alDeadline}
+                onChange={(e) => setAlDeadline(e.target.value)}
+                placeholder="Application Window (e.g. Oct – Nov 2026)"
+                className="stage-input px-3 py-2 text-xs"
+              />
+              <select
+                value={alCategory}
+                onChange={(e) => setAlCategory(e.target.value as 'Government' | 'Olympiad' | 'Merit Exam')}
+                className="stage-input px-3 py-2 text-xs"
+              >
+                <option value="Government">Government</option>
+                <option value="Olympiad">Olympiad</option>
+                <option value="Merit Exam">Merit Exam</option>
+              </select>
+            </div>
+
+            <input
+              type="url"
+              required
+              value={alUrl}
+              onChange={(e) => setAlUrl(e.target.value)}
+              placeholder="Official Apply Portal URL (https://...)"
+              className="stage-input w-full px-3 py-2 text-xs"
+            />
+            <input
+              type="text"
+              value={alHighlights}
+              onChange={(e) => setAlHighlights(e.target.value)}
+              placeholder="Exam pattern / eligibility highlights (optional)"
+              className="stage-input w-full px-3 py-2 text-xs"
+            />
+
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                disabled={savingAlert}
+                className="stage-btn-gold min-h-[42px] px-5 py-2 text-xs font-black disabled:opacity-60"
+              >
+                {savingAlert ? 'Publishing...' : 'Publish Scholarship Alert'}
+              </button>
+            </div>
+          </form>
+
+          {/* Existing Alerts List */}
+          <div className="stage-card p-5 space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="stage-heading font-display text-base sm:text-lg font-black">
+                Active &amp; Scheduled Scholarship Alerts ({adminAlerts.length})
+              </h2>
+            </div>
+            {adminAlerts.length === 0 ? (
+              <p className="text-xs text-[#b9c3ff]">No scholarship alerts created yet.</p>
+            ) : (
+              <div className="space-y-2">
+                {adminAlerts.map((al) => (
+                  <div
+                    key={al.id}
+                    className="stage-subcard p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <p className="text-xs font-bold text-[#ffd45a]">
+                        {al.category} · {al.eligibleClasses} · {al.isActive ? 'ACTIVE' : 'PAUSED'}
+                      </p>
+                      <p className="text-xs sm:text-sm font-extrabold text-white truncate">
+                        {al.title}
+                      </p>
+                      <p className="text-[11px] text-[#b9c3ff] truncate">
+                        {al.organizer} · {al.benefitSummary} · {al.deadlineText}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => void handleToggleAlertActive(al)}
+                        className="stage-btn min-h-[36px] px-3 py-1 text-[11px] font-bold"
+                      >
+                        {al.isActive ? 'Pause' : 'Activate'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteAlert(al.id)}
+                        aria-label={`Delete ${al.title}`}
+                        className="min-h-[36px] px-3 py-1 rounded-full bg-[#e03144]/25 border border-[#e03144] text-[#ffb3bc] text-[11px] font-bold inline-flex items-center gap-1"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Delete</span>
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Registered School & Coaching Batches */}
+          <div className="stage-card p-5 space-y-3">
+            <div className="flex items-center gap-2">
+              <School className="w-4 h-4 text-[#7dd3fc]" />
+              <h2 className="stage-heading font-display text-base sm:text-lg font-black">
+                School &amp; Coaching Batches ({adminBatches.length})
+              </h2>
+            </div>
+            {adminBatches.length === 0 ? (
+              <p className="text-xs text-[#b9c3ff]">No teacher/school batches created yet.</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-white/15 text-[11px] text-[#93c5fd]">
+                      <th className="py-2 pr-3">Code</th>
+                      <th className="py-2 pr-3">School / Institute</th>
+                      <th className="py-2 pr-3">Mentor</th>
+                      <th className="py-2 pr-3">Classes</th>
+                      <th className="py-2 pr-3">Location</th>
+                      <th className="py-2 text-right">Students</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/10 tabular-nums">
+                    {adminBatches.map((b) => (
+                      <tr key={b.id}>
+                        <td className="py-2 pr-3 font-mono font-bold text-[#ffd45a]">
+                          {b.batchCode}
+                        </td>
+                        <td className="py-2 pr-3 font-semibold text-white">{b.schoolName}</td>
+                        <td className="py-2 pr-3 text-[#bfdbfe]">{b.teacherName}</td>
+                        <td className="py-2 pr-3 text-[#bfdbfe]">{b.classRange}</td>
+                        <td className="py-2 pr-3 text-[#93c5fd]">{b.cityState}</td>
+                        <td className="py-2 text-right font-mono font-bold text-[#4ade80]">
+                          {b.membersCount}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {tab === 'promoters' && (
+        <div className="space-y-4">
+          <form onSubmit={handleAddPromoter} className="stage-card p-5 space-y-3.5">
+            <div className="flex items-center gap-2">
+              <Ticket className="w-5 h-5 text-[#ffd45a]" />
+              <div>
+                <h2 className="stage-heading font-display text-lg font-black">
+                  Add Promoter (Unlimited Free Paid Exam Hall Pass)
+                </h2>
+                <p className="text-xs text-[#b9c3ff]">
+                  Promoter ka Email ya Mobile Number add karein — wo bina entry fee diye kisi bhi paid Exam Hall me directly entry kar sakenge (chahe pehle se registered ho ya baad me register kare).
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <input
+                type="text"
+                required
+                value={promoIdentifier}
+                onChange={(e) => setPromoIdentifier(e.target.value)}
+                placeholder="Email or 10-digit Mobile (e.g. 9876543210)"
+                className="stage-input px-3.5 py-2.5 text-sm sm:col-span-2"
+              />
+              <input
+                type="text"
+                value={promoLabel}
+                onChange={(e) => setPromoLabel(e.target.value)}
+                placeholder="Note / Role (Optional, e.g. Ranchi Head)"
+                className="stage-input px-3.5 py-2.5 text-sm"
+              />
+            </div>
+
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                disabled={savingPromo}
+                className="stage-btn-gold min-h-[44px] px-5 py-2 text-xs font-black inline-flex items-center gap-1.5 disabled:opacity-60"
+              >
+                <Plus className="w-4 h-4" />
+                <span>{savingPromo ? 'Adding...' : 'Add Promoter Pass'}</span>
+              </button>
+            </div>
+          </form>
+
+          <div className="stage-card p-5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="stage-heading font-display text-base sm:text-lg font-black">
+                Active &amp; Saved Promoters ({promotersList.length})
+              </h2>
+              <span className="text-[11px] font-mono text-[#4ade80]">
+                Active: {promotersList.filter((p) => p.isActive).length}
+              </span>
+            </div>
+
+            {promotersList.length === 0 ? (
+              <p className="text-xs text-[#b9c3ff]">
+                Abhi koi promoter add nahi hai. Upar Email ya Mobile daal kar jitne chahe promoters add karein.
+              </p>
+            ) : (
+              <div className="space-y-2.5">
+                {promotersList.map((p) => (
+                  <div
+                    key={p.id}
+                    className="stage-subcard p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                            p.isActive
+                              ? 'bg-[#1faa59]/25 text-[#4ade80] border border-[#4ade80]/40'
+                              : 'bg-white/10 text-[#94a3b8] border border-white/15'
+                          }`}
+                        >
+                          {p.isActive ? 'ACTIVE PASS' : 'PAUSED'}
+                        </span>
+                        {p.label && (
+                          <span className="text-xs font-bold text-[#ffd45a]">{p.label}</span>
+                        )}
+                        {p.matchedUserName ? (
+                          <span className="text-[11px] font-semibold text-[#7dd3fc]">
+                            Linked Account: {p.matchedUserName}
+                          </span>
+                        ) : (
+                          <span className="text-[11px] text-[#b9c3ff]/80">
+                            Will auto-activate on signup/login
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-white font-mono">
+                        {(p.email || p.matchedUserEmail) && (
+                          <span>Email: {p.email || p.matchedUserEmail}</span>
+                        )}
+                        {(p.phone || p.matchedUserPhone) && (
+                          <span>Mobile: +91 {p.phone || p.matchedUserPhone}</span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => void handleTogglePromoter(p)}
+                        className="stage-btn min-h-[38px] px-3 py-1.5 text-xs font-bold"
+                      >
+                        {p.isActive ? 'Pause' : 'Activate'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleDeletePromoter(p.id)}
+                        className="min-h-[38px] px-3 py-1.5 rounded-full bg-[#e03144]/25 border border-[#e03144] text-[#ffb3bc] text-xs font-bold inline-flex items-center gap-1"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Remove</span>
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
       )}
 

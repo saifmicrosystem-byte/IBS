@@ -14,6 +14,8 @@ import { LeaderboardPage } from './components/LeaderboardPage';
 import { RewardsReferralPage } from './components/RewardsReferralPage';
 import { AnalyticsPage } from './components/AnalyticsPage';
 import { AdminDashboard } from './components/AdminDashboard';
+import { StudyHubPage, type StudyHubTab } from './components/StudyHubPage';
+import { CertificateVerifierModal } from './components/CredentialModals';
 import type { LangCode } from './lib/i18n';
 import type { StageTierTheme } from './components/StageEmblem';
 import type { AppView, BatchLobbySnapshot, Contest, PlatformStats, UserProfile } from './types';
@@ -45,9 +47,32 @@ export default function App() {
     return refParam.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 20);
   });
 
+  const [initialBatchCode] = useState<string>(() => {
+    if (typeof window === 'undefined') return '';
+    const batchParam = new URLSearchParams(window.location.search).get('batch') || '';
+    return batchParam.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 20);
+  });
+  const [certVerifyCode, setCertVerifyCode] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const certParam = new URLSearchParams(window.location.search).get('cert') || '';
+    const cleaned = certParam.trim().toUpperCase().slice(0, 64);
+    return cleaned || null;
+  });
+  const [studyHubTab, setStudyHubTab] = useState<StudyHubTab>(() =>
+    typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('batch')
+      ? 'batches'
+      : 'revision'
+  );
+
   const [stageActive, setStageActive] = useState(false);
   const [stageTier, setStageTier] = useState<StageTierTheme | undefined>(undefined);
   const [academicLaunch, setAcademicLaunch] = useState<AcademicLaunchRequest | null>(null);
+
+  useEffect(() => {
+    if (initialBatchCode) {
+      setView('studyhub');
+    }
+  }, [initialBatchCode]);
 
   const [wsConnected, setWsConnected] = useState(false);
   const [realtimeTick, setRealtimeTick] = useState(0);
@@ -222,6 +247,10 @@ export default function App() {
             onChangeLang={setLang}
             onChangeState={setSelectedState}
             onNavigate={setView}
+            onOpenStudyHub={(tab) => {
+              setStudyHubTab(tab);
+              setView('studyhub');
+            }}
             onSelectContest={(c) => void handleSelectContestDirect(c)}
             onOpenAuth={() => setAuthModalOpen(true)}
             onOpenCameraCheck={() => setCameraModalOpen(true)}
@@ -267,6 +296,18 @@ export default function App() {
               });
               setView('practice');
             }}
+          />
+        )}
+
+        {view === 'studyhub' && (
+          <StudyHubPage
+            user={user}
+            initialTab={studyHubTab}
+            initialBatchCode={initialBatchCode}
+            onOpenAuth={() => setAuthModalOpen(true)}
+            onGoPractice={() => setView('practice')}
+            onOpenAcademic={() => setView('academic')}
+            onBack={() => setView('overview')}
           />
         )}
 
@@ -366,6 +407,10 @@ export default function App() {
               setLeaderboardContestId(contestId);
               setView('leaderboard');
             }}
+            onOpenStudyHub={() => {
+              setStudyHubTab('revision');
+              setView('studyhub');
+            }}
             onLogout={handleLogout}
             lastRealtimeTick={realtimeTick}
           />
@@ -399,6 +444,11 @@ export default function App() {
         open={cameraModalOpen}
         lang={lang}
         onClose={() => setCameraModalOpen(false)}
+      />
+
+      <CertificateVerifierModal
+        certCode={certVerifyCode}
+        onClose={() => setCertVerifyCode(null)}
       />
     </div>
   );

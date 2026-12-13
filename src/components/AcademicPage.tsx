@@ -128,7 +128,7 @@ export function AcademicPage({
         </button>
 
         <span className="text-[11px] sm:text-xs font-semibold text-[#ffd84a]">
-          Class 7–12 · Free Academic Practice
+          Class 5–12 · Free Academic Practice
         </span>
       </div>
 
@@ -221,7 +221,7 @@ export function AcademicPage({
               NCERT · CBSE · ICSE / ISC · State Board
             </p>
             <h1 className="text-xl sm:text-2xl font-extrabold text-white leading-tight text-balance">
-              Academic <span className="italic text-[#ffd84a]">Class 7–12</span> Practice
+              Academic <span className="italic text-[#ffd84a]">Class 5–12</span> Practice
             </h1>
             <p className="text-[11px] sm:text-xs text-[#fff3c4]/90 mt-0.5 leading-snug">
               Choose Class → Select Board → Pick Subject to launch your Practice Examination.
@@ -237,13 +237,13 @@ export function AcademicPage({
         </div>
       </section>
 
-      {/* Step 1: Class 7 to Class 12 Picker */}
+      {/* Step 1: Class 5 to Class 12 Picker */}
       <section className="ibs-ref-card ibs-ref-card-1 p-3.5 sm:p-4 space-y-3">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <GraduationCap className="w-4 h-4 sm:w-5 sm:h-5 text-[#7dd3fc] shrink-0" />
             <h2 className="text-xs sm:text-sm font-extrabold text-white">
-              1. Select Your Class (7 to 12)
+              1. Select Your Class (5 to 12)
             </h2>
           </div>
           <span className="text-[11px] font-semibold text-[#7dd3fc] whitespace-nowrap">
@@ -251,7 +251,7 @@ export function AcademicPage({
           </span>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
           {ACADEMIC_CLASSES.map((cls) => {
             const active = selectedClass === cls.level;
             return (

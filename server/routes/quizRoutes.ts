@@ -23,10 +23,10 @@ import type { AcademicBoardId, AcademicClassLevel } from '../../src/lib/academic
 
 const router = Router();
 
-const langSchema = z.enum(['en', 'hi', 'bn', 'as', 'or', 'ta', 'te']).optional().default('hi');
+const langSchema = z.enum(['en', 'hi', 'bn', 'as', 'or', 'ta', 'te', 'sat']).optional().default('hi');
 
 const academicFilterSchema = z.object({
-  classLevel: z.number().int().min(7).max(12),
+  classLevel: z.number().int().min(5).max(12),
   board: z.enum(['NCERT', 'CBSE', 'ICSE_ISC', 'STATE_BOARD']),
   subject: z.string().trim().min(1).max(120),
 });
@@ -369,7 +369,7 @@ router.post('/exams/:contestId/start', requireAuth, async (req: AuthenticatedReq
 
       if (entryState.hasNextLevelUnlock) {
         targetLevel = entryState.nextLevelToUnlock;
-      } else if (entryState.unusedPaidTickets > 0) {
+      } else if (entryState.unusedPaidTickets > 0 || entryState.isPromoterAccess) {
         targetLevel = 1;
       } else {
         res.status(403).json({
@@ -865,6 +865,7 @@ router.get('/analytics/me', requireAuth, async (req: AuthenticatedRequest, res) 
         const entryState = await db.payments.getUserContestEntryState(userId, contest._id);
         if (
           entryState.paidCount === 0 &&
+          !entryState.canEnterExam &&
           entryState.attemptsCompletedCount === 0 &&
           entryState.paymentStatus === 'none'
         ) {

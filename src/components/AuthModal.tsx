@@ -28,12 +28,22 @@ export function AuthModal({
   const [mode, setMode] = useState<'login' | 'register'>(initialMode);
   const [name, setName] = useState('');
   const [stateName, setStateName] = useState(selectedState);
+  const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
+  const [loginIdentifier, setLoginIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [institution, setInstitution] = useState('');
   const [referralCode, setReferralCode] = useState(initialReferralCode);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+
+  function normalizeClientPhone(raw: string): string {
+    const digits = raw.replace(/\D/g, '');
+    let cleaned = digits;
+    if (cleaned.length === 12 && cleaned.startsWith('91')) cleaned = cleaned.slice(2);
+    else if (cleaned.length === 11 && cleaned.startsWith('0')) cleaned = cleaned.slice(1);
+    return /^[6-9]\d{9}$/.test(cleaned) ? cleaned : '';
+  }
 
   useEffect(() => {
     if (selectedState && !stateName) {
@@ -74,16 +84,28 @@ export function AuthModal({
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setError('');
-    if (mode === 'register' && !stateName) {
-      setError('Please select your State');
+    if (mode === 'register') {
+      if (!stateName) {
+        setError('Please select your State');
+        return;
+      }
+      const normalizedPhone = normalizeClientPhone(phone);
+      if (!normalizedPhone) {
+        setError('Please enter a valid 10-digit mobile number');
+        return;
+      }
+    } else if (!loginIdentifier.trim()) {
+      setError('Please enter your Email or Mobile Number');
       return;
     }
     setLoading(true);
     try {
       if (mode === 'register') {
+        const normalizedPhone = normalizeClientPhone(phone);
         const res = await api.auth.register({
           name,
           state: stateName,
+          phone: normalizedPhone,
           email,
           password,
           institution,
@@ -93,7 +115,7 @@ export function AuthModal({
         onStateSelected?.(stateName);
         onAuthenticated(res.user);
       } else {
-        const res = await api.auth.login({ email, password });
+        const res = await api.auth.login({ identifier: loginIdentifier.trim(), password });
         setAuthToken(res.token);
         if (res.user.state) onStateSelected?.(res.user.state);
         onAuthenticated(res.user);
@@ -146,7 +168,7 @@ export function AuthModal({
 
           <div className="flex items-center gap-2 text-[11px] text-[#b9c3ff]/80 uppercase tracking-wider">
             <span className="h-px flex-1 bg-white/15" />
-            <span>or with email</span>
+            <span>or with email / mobile</span>
             <span className="h-px flex-1 bg-white/15" />
           </div>
 
@@ -220,6 +242,21 @@ export function AuthModal({
               </div>
               <div>
                 <label className="block text-xs font-semibold text-[#ffd45a] mb-1">
+                  Mobile Number *
+                </label>
+                <input
+                  type="tel"
+                  inputMode="numeric"
+                  required
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  placeholder="9876543210"
+                  maxLength={15}
+                  className="stage-input w-full px-3.5 py-3 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-[#ffd45a] mb-1">
                   School / College (Optional)
                 </label>
                 <input
@@ -242,20 +279,38 @@ export function AuthModal({
                   className="stage-input w-full px-3.5 py-3 text-sm font-mono uppercase"
                 />
               </div>
+              <div>
+                <label className="block text-xs font-semibold text-[#ffd45a] mb-1">
+                  Email Address *
+                </label>
+                <input
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="aarav@university.edu"
+                  className="stage-input w-full px-3.5 py-3 text-sm"
+                />
+              </div>
             </>
           )}
 
-          <div>
-            <label className="block text-xs font-semibold text-[#ffd45a] mb-1">Email Address</label>
-            <input
-              type="email"
-              required
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="aarav@university.edu"
-              className="stage-input w-full px-3.5 py-3 text-sm"
-            />
-          </div>
+          {mode === 'login' && (
+            <div>
+              <label className="block text-xs font-semibold text-[#ffd45a] mb-1">
+                Email or Mobile Number *
+              </label>
+              <input
+                type="text"
+                required
+                autoComplete="username"
+                value={loginIdentifier}
+                onChange={(e) => setLoginIdentifier(e.target.value)}
+                placeholder="aarav@university.edu or 9876543210"
+                className="stage-input w-full px-3.5 py-3 text-sm"
+              />
+            </div>
+          )}
 
           <div>
             <label className="block text-xs font-semibold text-[#ffd45a] mb-1">Password</label>

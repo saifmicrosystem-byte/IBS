@@ -1,13 +1,16 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Award, QrCode, Search, ShieldCheck, Trophy } from 'lucide-react';
 import refLbBannerImg from '../assets/images/ref_lb_banner.jpg';
 import refLbTrophyTabImg from '../assets/images/ref_lb_trophy_tab.png';
 import { api } from '../lib/api';
 import { STAGE_I18N, type LangCode } from '../lib/i18n';
+import { CertificateVerifierModal } from './CredentialModals';
 import type {
   BatchLeaderboardEntry,
   BatchSummaryInfo,
   Contest,
   UserProfile,
+  WinnersWallEntry,
 } from '../types';
 
 interface LeaderboardPageProps {
@@ -81,6 +84,12 @@ export function LeaderboardPage({
   const [qualVisible, setQualVisible] = useState<boolean>(false);
   const [sortedWinnersFirst, setSortedWinnersFirst] = useState<boolean>(false);
 
+  const [lbMode, setLbMode] = useState<'batch' | 'wall'>('batch');
+  const [winnersWall, setWinnersWall] = useState<WinnersWallEntry[]>([]);
+  const [wallLoading, setWallLoading] = useState<boolean>(false);
+  const [certLookupInput, setCertLookupInput] = useState<string>('');
+  const [verifyCertCode, setVerifyCertCode] = useState<string | null>(null);
+
   const animRunRef = useRef<number>(0);
   const gridRef = useRef<HTMLElement | null>(null);
   const rowElMapRef = useRef<Map<string, HTMLDivElement>>(new Map());
@@ -141,6 +150,31 @@ export function LeaderboardPage({
   useEffect(() => {
     void loadBatchStandings();
   }, [loadBatchStandings, lastRealtimeTick]);
+
+  const loadWinnersWall = useCallback(async () => {
+    setWallLoading(true);
+    try {
+      const res = await api.studyHub.getWinnersWall();
+      setWinnersWall(res.winners);
+    } catch {
+      // ignore transient error
+    } finally {
+      setWallLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (lbMode === 'wall') {
+      void loadWinnersWall();
+    }
+  }, [lbMode, loadWinnersWall, lastRealtimeTick]);
+
+  function handleCertVerifySubmit(e: FormEvent) {
+    e.preventDefault();
+    const cleaned = certLookupInput.trim().toUpperCase();
+    if (!cleaned) return;
+    setVerifyCertCode(cleaned);
+  }
 
   // Run reference 3-phase elimination animation when a 100-user batch is full,
   // or render live real-time fill progress while collecting up to 100 paid participants.
@@ -357,6 +391,128 @@ export function LeaderboardPage({
           className="w-full aspect-[1024/202] object-cover block"
         />
       </section>
+
+      {/* Top Mode Switcher: Live Contest Batches vs Winners Wall & Certificate Verify */}
+      <div className="grid grid-cols-2 gap-2">
+        <button
+          type="button"
+          onClick={() => setLbMode('batch')}
+          className={`ibs-lb-tab min-h-[42px] px-3 py-1.5 flex items-center justify-center gap-1.5 text-xs sm:text-sm font-bold whitespace-nowrap ${
+            lbMode === 'batch' ? 'is-active' : ''
+          }`}
+        >
+          <Trophy className="w-4 h-4 shrink-0" />
+          <span>Live Batch Race</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setLbMode('wall')}
+          className={`ibs-lb-tab min-h-[42px] px-3 py-1.5 flex items-center justify-center gap-1.5 text-xs sm:text-sm font-bold whitespace-nowrap ${
+            lbMode === 'wall' ? 'is-active' : ''
+          }`}
+        >
+          <Award className="w-4 h-4 shrink-0" />
+          <span>Winners Wall &amp; Verify</span>
+        </button>
+      </div>
+
+      {lbMode === 'wall' ? (
+        <section className="space-y-3">
+          {/* Public Certificate Verification Form */}
+          <form onSubmit={handleCertVerifySubmit} className="ibs-ref-bar p-3.5 sm:p-4 space-y-2.5">
+            <div className="flex items-center gap-2">
+              <QrCode className="w-4 h-4 text-[#ffd34d] shrink-0" />
+              <div className="min-w-0">
+                <h2 className="text-sm font-extrabold text-white">
+                  Verify Official IBS Certificate
+                </h2>
+                <p className="text-[11px] text-[#bfdbfe]">
+                  Enter any Certificate ID (e.g. IBS-SCH-...) or click Verify on any merit winner below
+                </p>
+              </div>
+            </div>
+            <div className="flex gap-2">
+              <div className="relative flex-1">
+                <Search className="w-4 h-4 text-[#93c5fd] absolute left-3 top-3" />
+                <input
+                  type="text"
+                  required
+                  value={certLookupInput}
+                  onChange={(e) => setCertLookupInput(e.target.value)}
+                  placeholder="Enter Certificate Code (IBS-SCH-...)"
+                  className="stage-input w-full min-h-[42px] pl-9 pr-3 py-2 text-xs font-mono uppercase"
+                />
+              </div>
+              <button
+                type="submit"
+                className="stage-btn-gold min-h-[42px] px-4 py-2 text-xs font-black whitespace-nowrap shrink-0"
+              >
+                Verify ID
+              </button>
+            </div>
+          </form>
+
+          {/* Verified Merit Winners List */}
+          <div className="ibs-lb-tbl p-4 space-y-2.5">
+            <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/10">
+              <h2 className="text-sm sm:text-base font-extrabold text-white flex items-center gap-1.5">
+                <ShieldCheck className="w-4 h-4 text-[#4ade80] shrink-0" />
+                <span>Verified Scholarship Merit Wall</span>
+              </h2>
+              <span className="text-[11px] font-mono text-[#93c5fd] tabular-nums">
+                {winnersWall.length} Verified
+              </span>
+            </div>
+
+            {wallLoading ? (
+              <div className="py-8 text-center text-xs text-[#bfdbfe]">
+                Loading verified scholarship winners...
+              </div>
+            ) : winnersWall.length === 0 ? (
+              <div className="py-8 text-center text-xs text-[#bfdbfe]">
+                No verified scholarship contest submissions yet. Join any contest to feature your QR-verified rank!
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {winnersWall.map((w) => (
+                  <div
+                    key={w.attemptId}
+                    className="rounded-xl bg-[#050a3a]/80 border border-[#5a9bff]/45 p-3 flex flex-wrap items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <p className="text-xs sm:text-sm font-extrabold text-white truncate">
+                        {w.userName}{' '}
+                        <span className="text-[11px] font-semibold text-[#ffd34d]">
+                          · Level {w.level} Rank #{w.rank}
+                        </span>
+                      </p>
+                      <p className="text-[11px] text-[#bfdbfe] truncate">
+                        {w.contestTitle} · {w.state} · {w.score}/{w.maxScore} ({w.accuracy}%)
+                      </p>
+                      <p className="font-mono text-[10px] text-[#93c5fd]">{w.certCode}</p>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {w.scholarshipAwardInr > 0 && (
+                        <span className="font-mono text-xs sm:text-sm font-black text-[#4ade80] tabular-nums">
+                          ₹{w.scholarshipAwardInr.toLocaleString('en-IN')}
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setVerifyCertCode(w.certCode)}
+                        className="stage-btn min-h-[34px] px-3 py-1 text-[11px] font-bold text-[#ffd34d] whitespace-nowrap"
+                      >
+                        Verify QR
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </section>
+      ) : (
+      <>
 
       {/* 2. Package Contest Tabs: ₹30 Contest | ₹50 Contest | ₹100 Contest */}
       <section aria-label="Leaderboard Contest Tabs" className="space-y-2">
@@ -794,6 +950,13 @@ export function LeaderboardPage({
           {t.back}
         </button>
       </div>
+      </>
+      )}
+
+      <CertificateVerifierModal
+        certCode={verifyCertCode}
+        onClose={() => setVerifyCertCode(null)}
+      />
     </div>
   );
 }

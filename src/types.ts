@@ -6,6 +6,7 @@ export interface UserProfile {
   id: string;
   name: string;
   email: string;
+  phone?: string;
   role: UserRole;
   state?: string;
   institution?: string;
@@ -19,6 +20,7 @@ export interface UserProfile {
   checkinDaysCount?: number;
   lastCheckinDateIst?: string;
   currentRankTitle?: string;
+  isPromoter?: boolean;
 }
 
 export type DifficultyLevel = 'beginner' | 'intermediate' | 'advanced';
@@ -69,6 +71,7 @@ export interface Contest {
   prizeBreakdown: PrizeTier[];
   isEnrolled?: boolean;
   isPaid?: boolean;
+  isPromoterAccess?: boolean;
   paymentStatus?: 'none' | 'pending_approval' | 'paid' | 'rejected';
   latestPayment?: {
     _id: string;
@@ -634,10 +637,152 @@ export interface DailyCheckinStatus {
   slots: CheckinSlot[];
 }
 
+export interface CertificateData {
+  certCode: string;
+  attemptId: string;
+  holderName: string;
+  state: string;
+  institution: string;
+  mode: 'practice' | 'scholarship' | string;
+  title: string;
+  subject: string;
+  score: number;
+  maxScore: number;
+  accuracy: number;
+  correctCount: number;
+  totalQuestions: number;
+  level: number;
+  batchNumber: number;
+  rank: number | null;
+  scholarshipAwardInr: number;
+  qualifiedNextLevel: boolean;
+  issuedAt: string;
+}
+
+export interface AdmitCardData {
+  ticketNo: string;
+  candidateName: string;
+  candidateEmail: string;
+  state: string;
+  institution: string;
+  contestId: string;
+  contestTitle: string;
+  subject: string;
+  entryFeeInr: number;
+  prizePoolInr: number;
+  level: number;
+  batchNumber: number;
+  seatNumber: number;
+  durationMinutes: number;
+  questionCount: number;
+  liveExamAt: string | null;
+  liveExamNotice: string;
+  paymentOrderId: string;
+  issuedAt: string;
+  statusLabel: string;
+}
+
+export interface MistakeNotebookItem {
+  questionId: string;
+  prompt: string;
+  options: string[];
+  correctOptionIndex: number;
+  selectedOptionIndex: number | null;
+  explanation: string;
+  subject: string;
+  topic: string;
+  difficulty: DifficultyLevel;
+  wrongCount: number;
+  lastMissedAt: string;
+  sourceTitle: string;
+  status: 'active' | 'mastered';
+  personalNote: string;
+}
+
+export interface WinnersWallEntry {
+  attemptId: string;
+  certCode: string;
+  userName: string;
+  state: string;
+  institution: string;
+  contestId: string;
+  contestTitle: string;
+  entryFeeInr: number;
+  level: number;
+  batchNumber: number;
+  batchFilled: number;
+  batchSize: number;
+  batchComplete: boolean;
+  rank: number;
+  score: number;
+  maxScore: number;
+  accuracy: number;
+  qualifiedNextLevel: boolean;
+  scholarshipAwardInr: number;
+  submittedAt: string;
+}
+
+export interface SchoolBatchStudentRow {
+  memberId: number;
+  userId: number;
+  studentName: string;
+  state: string;
+  classLabel: string;
+  xp: number;
+  attemptsCount: number;
+  avgAccuracy: number;
+  totalCorrect: number;
+  joinedAt: string;
+}
+
+export interface SchoolBatchRecord {
+  id: number;
+  batchCode: string;
+  schoolName: string;
+  teacherName: string;
+  teacherUserId: number;
+  classRange: string;
+  subjectFocus: string;
+  cityState: string;
+  createdAt: string;
+  membersCount: number;
+  myClassLabel?: string;
+  roster: SchoolBatchStudentRow[];
+}
+
+export interface ScholarshipAlertItem {
+  id: number;
+  title: string;
+  organizer: string;
+  eligibleClasses: string;
+  benefitSummary: string;
+  deadlineText: string;
+  category: 'Government' | 'Olympiad' | 'Merit Exam' | string;
+  applyUrl: string;
+  highlights: string;
+  isActive: boolean;
+  createdAt: string;
+}
+
+export interface PromoterRecord {
+  id: number;
+  userId: string | null;
+  email: string;
+  phone: string;
+  label: string;
+  isActive: boolean;
+  addedBy: string;
+  createdAt: string;
+  matchedUserName?: string;
+  matchedUserEmail?: string;
+  matchedUserPhone?: string;
+}
+
 export type AppView =
   | 'overview'
   | 'practice'
   | 'academic'
+  | 'studyhub'
   | 'payment'
   | 'exam'
   | 'leaderboard'

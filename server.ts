@@ -13,6 +13,7 @@ import paymentRoutes from './server/routes/paymentRoutes.js';
 import adminRoutes from './server/routes/adminRoutes.js';
 import lobbyRoutes from './server/routes/lobbyRoutes.js';
 import referralRoutes from './server/routes/referralRoutes.js';
+import studyHubRoutes from './server/routes/studyHubRoutes.js';
 
 async function bootstrap() {
   const app = express();
@@ -36,6 +37,7 @@ async function bootstrap() {
   app.use('/api/contests', contestRoutes);
   app.use('/api/lobbies', lobbyRoutes);
   app.use('/api', quizRoutes);
+  app.use('/api', studyHubRoutes);
   app.use('/api/payments', paymentRoutes);
   app.use('/api/referrals', referralRoutes);
   app.use('/api/admin', adminRoutes);
