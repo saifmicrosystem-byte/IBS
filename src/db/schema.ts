@@ -337,6 +337,19 @@ export const promoters = pgTable('promoters', {
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
+export const subAdmins = pgTable('sub_admins', {
+  id: serial('id').primaryKey(),
+  name: text('name').notNull(),
+  email: text('email').notNull().unique(),
+  passcodeHash: text('passcode_hash').notNull(),
+  roleLabel: text('role_label').notNull().default('Staff Admin'),
+  permissions: jsonb('permissions').$type<string[]>().notNull().default([]),
+  isActive: boolean('is_active').notNull().default(true),
+  addedBy: text('added_by').notNull().default('admin'),
+  lastLoginAt: timestamp('last_login_at'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
 export const usersRelations = relations(users, ({ many }) => ({
   attempts: many(attempts),
   payments: many(payments),

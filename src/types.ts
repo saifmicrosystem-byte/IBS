@@ -2,6 +2,19 @@ export type UserRole = 'student' | 'admin';
 
 export type AccountTier = 'none' | 'student' | 'associate';
 
+export type AdminPermissionKey =
+  | 'questions'
+  | 'contests'
+  | 'leaderboards'
+  | 'deposits'
+  | 'withdrawals'
+  | 'payment_settings'
+  | 'referrals'
+  | 'reports'
+  | 'promoters'
+  | 'studyhub'
+  | 'overview';
+
 export interface UserProfile {
   id: string;
   name: string;
@@ -21,6 +34,9 @@ export interface UserProfile {
   lastCheckinDateIst?: string;
   currentRankTitle?: string;
   isPromoter?: boolean;
+  adminType?: 'super_admin' | 'sub_admin';
+  adminPermissions?: AdminPermissionKey[];
+  adminRoleLabel?: string;
 }
 
 export type DifficultyLevel = 'beginner' | 'intermediate' | 'advanced';
@@ -776,6 +792,18 @@ export interface PromoterRecord {
   matchedUserName?: string;
   matchedUserEmail?: string;
   matchedUserPhone?: string;
+}
+
+export interface SubAdminRecord {
+  id: number;
+  name: string;
+  email: string;
+  roleLabel: string;
+  permissions: AdminPermissionKey[];
+  isActive: boolean;
+  addedBy: string;
+  lastLoginAt: string | null;
+  createdAt: string;
 }
 
 export interface AdminLeaderboardLevelSummary {

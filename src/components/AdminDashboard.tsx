@@ -1,4 +1,4 @@
-import { FormEvent, useCallback, useEffect, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   Award,
@@ -32,6 +32,7 @@ import { LANG_LABELS, type LangCode } from '../lib/i18n';
 import { getReferralLevelTitle } from '../lib/referralLevels';
 import type {
   AdminLeaderboardsResponse,
+  AdminPermissionKey,
   AdminReferralOverviewData,
   AdminTransactionReportData,
   Contest,
@@ -44,6 +45,7 @@ import type {
   ReferralSettingsConfig,
   ScholarshipAlertItem,
   SchoolBatchRecord,
+  SubAdminRecord,
   UserProfile,
   WithdrawalRequest,
 } from '../types';
@@ -63,6 +65,62 @@ const SUBJECT_OPTIONS = [
   'General Science',
 ];
 
+const ADMIN_PERMISSION_META: Array<{
+  key: AdminPermissionKey;
+  label: string;
+  desc: string;
+}> = [
+  { key: 'deposits', label: 'Deposit Approvals', desc: 'Approve or reject student UPI/UTR payment entries' },
+  { key: 'withdrawals', label: 'Withdrawal Payouts', desc: 'Approve/mark paid or reject & refund withdrawal requests' },
+  { key: 'payment_settings', label: 'UPI & Bank Settings', desc: 'Edit official UPI ID, QR & bank account details' },
+  { key: 'questions', label: 'Questions & Answers', desc: 'Add, edit, bulk import, delete questions & voice cache' },
+  { key: 'contests', label: 'Contests & Exam Time', desc: 'Create contests, toggle Live/Upcoming & set exam dates' },
+  { key: 'leaderboards', label: 'Leaderboards & Counts', desc: 'Inspect all 3 contests L1-L4 ranks & export CSV' },
+  { key: 'referrals', label: 'Referrals & Gifts', desc: 'Manage referral commissions, rank tiers & gift claims' },
+  { key: 'reports', label: 'Daily Reports', desc: 'View financial & entry reports and export CSV' },
+  { key: 'promoters', label: 'Promoter Passes', desc: 'Grant or pause unlimited free paid exam hall passes' },
+  { key: 'studyhub', label: 'Alerts & Batches', desc: 'Manage scholarship alerts and school batches' },
+  { key: 'overview', label: 'Dashboard Metrics', desc: 'View total revenue, seats, and live telemetry cards' },
+];
+
+const SUB_ADMIN_PRESETS: Array<{
+  id: string;
+  label: string;
+  roleTitle: string;
+  permissions: AdminPermissionKey[];
+}> = [
+  {
+    id: 'deposits_only',
+    label: 'Deposit Approver',
+    roleTitle: 'Deposit Approval Officer',
+    permissions: ['deposits'],
+  },
+  {
+    id: 'withdrawals_only',
+    label: 'Withdrawal Payouts',
+    roleTitle: 'Withdrawal Payout Officer',
+    permissions: ['withdrawals'],
+  },
+  {
+    id: 'payments_both',
+    label: 'Deposit + Withdrawal',
+    roleTitle: 'Finance & Payout Manager',
+    permissions: ['deposits', 'withdrawals', 'reports'],
+  },
+  {
+    id: 'questions_only',
+    label: 'Question Setter',
+    roleTitle: 'Academic Question Editor',
+    permissions: ['questions'],
+  },
+  {
+    id: 'contests_lb',
+    label: 'Contests & Leaderboards',
+    roleTitle: 'Exam & Leaderboard Controller',
+    permissions: ['contests', 'leaderboards'],
+  },
+];
+
 export function AdminDashboard({
   user,
   onAdminAuthenticated,
@@ -75,12 +133,14 @@ export function AdminDashboard({
     claimed: boolean;
     needsFirstRunSetup: boolean;
   } | null>(null);
+  const [loginMode, setLoginMode] = useState<'super_admin' | 'sub_admin'>('super_admin');
+  const [subLoginEmail, setSubLoginEmail] = useState('');
   const [claimEmail, setClaimEmail] = useState('');
   const [passcode, setPasscode] = useState('');
   const [authError, setAuthError] = useState('');
   const [authLoading, setAuthLoading] = useState(false);
 
-  const [tab, setTab] = useState<'questions' | 'contests' | 'leaderboards' | 'payments' | 'referrals' | 'promoters' | 'reports' | 'studyhub' | 'overview'>('questions');
+  const [tab, setTab] = useState<'questions' | 'contests' | 'leaderboards' | 'payments' | 'referrals' | 'promoters' | 'reports' | 'studyhub' | 'subadmins' | 'overview'>('questions');
   const [overview, setOverview] = useState<{
     metrics: {
       totalQuestions: number;
@@ -219,7 +279,29 @@ export function AdminDashboard({
   const [lbSearch, setLbSearch] = useState('');
   const [lbLoading, setLbLoading] = useState(false);
 
+  const [subAdminsList, setSubAdminsList] = useState<SubAdminRecord[]>([]);
+  const [saName, setSaName] = useState('');
+  const [saEmail, setSaEmail] = useState('');
+  const [saPasscode, setSaPasscode] = useState('');
+  const [saRoleLabel, setSaRoleLabel] = useState('Deposit Approval Officer');
+  const [saPerms, setSaPerms] = useState<AdminPermissionKey[]>(['deposits']);
+  const [savingSa, setSavingSa] = useState(false);
+  const [editingSa, setEditingSa] = useState<SubAdminRecord | null>(null);
+  const [editSaName, setEditSaName] = useState('');
+  const [editSaRoleLabel, setEditSaRoleLabel] = useState('');
+  const [editSaPerms, setEditSaPerms] = useState<AdminPermissionKey[]>([]);
+  const [editSaPasscode, setEditSaPasscode] = useState('');
+
   const isAdmin = user?.role === 'admin';
+  const isSuperAdmin = isAdmin && (user?.adminType ?? 'super_admin') === 'super_admin';
+  const hasPerm = useCallback(
+    (perm: AdminPermissionKey): boolean => {
+      if (!isAdmin) return false;
+      if (isSuperAdmin) return true;
+      return Boolean(user?.adminPermissions?.includes(perm));
+    },
+    [isAdmin, isSuperAdmin, user?.adminPermissions]
+  );
 
   useEffect(() => {
     if (!isAdmin) {
@@ -233,22 +315,61 @@ export function AdminDashboard({
   const loadAdminData = useCallback(async () => {
     if (!isAdmin) return;
     try {
-      const [ovRes, qRes, cRes, pRes, ttsRes, refRes, wRes, alertsRes, batchesRes, promoRes] = await Promise.all([
-        api.admin.overview(),
-        api.admin.listQuestions({ subject: filterSub, mode: filterMode, search: searchQ }),
-        api.admin.listContests(),
-        api.admin.listPayments(),
-        api.admin.ttsCacheStats().catch(() => null),
-        api.admin.referralOverview().catch(() => null),
-        api.admin.listWithdrawals().catch(() => ({ withdrawals: [] })),
-        api.admin.scholarshipAlerts().catch(() => ({ alerts: [] })),
-        api.admin.schoolBatches().catch(() => ({ batches: [] })),
-        api.admin.promoters().catch(() => ({ promoters: [] })),
-      ]);
+      const canOv = hasPerm('overview');
+      const canQ = hasPerm('questions');
+      const canContests = hasPerm('contests') || hasPerm('leaderboards') || canQ;
+      const canPay = hasPerm('deposits') || hasPerm('payment_settings');
+      const canWithdraw = hasPerm('withdrawals');
+      const canRef = hasPerm('referrals');
+      const canAlerts = hasPerm('studyhub');
+      const canPromo = hasPerm('promoters');
+
+      const [ovRes, qRes, cRes, pRes, ttsRes, refRes, wRes, alertsRes, batchesRes, promoRes, subRes] =
+        await Promise.all([
+          canOv ? api.admin.overview().catch(() => null) : Promise.resolve(null),
+          canQ
+            ? api.admin.listQuestions({ subject: filterSub, mode: filterMode, search: searchQ }).catch(() => ({ questions: [] }))
+            : Promise.resolve({ questions: [] }),
+          canContests ? api.admin.listContests().catch(() => ({ contests: [] })) : Promise.resolve({ contests: [] }),
+          canPay
+            ? api.admin.listPayments().catch(() => ({
+                payments: [] as PaymentRecord[],
+                settings: {
+                  upiId: '',
+                  payeeName: "India's Best Scholarship",
+                  bankName: '',
+                  accountHolder: '',
+                  accountNumber: '',
+                  ifscCode: '',
+                  instructions: '',
+                } as PaymentSettings,
+              }))
+            : Promise.resolve({
+                payments: [] as PaymentRecord[],
+                settings: {
+                  upiId: '',
+                  payeeName: "India's Best Scholarship",
+                  bankName: '',
+                  accountHolder: '',
+                  accountNumber: '',
+                  ifscCode: '',
+                  instructions: '',
+                } as PaymentSettings,
+              }),
+          canQ ? api.admin.ttsCacheStats().catch(() => null) : Promise.resolve(null),
+          canRef ? api.admin.referralOverview().catch(() => null) : Promise.resolve(null),
+          canWithdraw ? api.admin.listWithdrawals().catch(() => ({ withdrawals: [] })) : Promise.resolve({ withdrawals: [] }),
+          canAlerts ? api.admin.scholarshipAlerts().catch(() => ({ alerts: [] })) : Promise.resolve({ alerts: [] }),
+          canAlerts ? api.admin.schoolBatches().catch(() => ({ batches: [] })) : Promise.resolve({ batches: [] }),
+          canPromo ? api.admin.promoters().catch(() => ({ promoters: [] })) : Promise.resolve({ promoters: [] }),
+          isSuperAdmin ? api.admin.subAdmins().catch(() => ({ subAdmins: [] })) : Promise.resolve({ subAdmins: [] }),
+        ]);
+
       setAdminAlerts(alertsRes.alerts);
       setAdminBatches(batchesRes.batches);
       setPromotersList(promoRes.promoters);
-      setOverview(ovRes);
+      setSubAdminsList(subRes.subAdmins);
+      if (ovRes) setOverview(ovRes);
       setQuestions(qRes.questions);
       setContests(cRes.contests);
       setScheduleDraftById(() => {
@@ -298,10 +419,10 @@ export function AdminDashboard({
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Failed to load admin console');
     }
-  }, [isAdmin, filterSub, filterMode, searchQ]);
+  }, [isAdmin, isSuperAdmin, hasPerm, filterSub, filterMode, searchQ]);
 
   const loadTransactionReport = useCallback(async () => {
-    if (!isAdmin) return;
+    if (!isAdmin || !hasPerm('reports')) return;
     setReportLoading(true);
     try {
       const res = await api.admin.transactionReport({
@@ -317,10 +438,10 @@ export function AdminDashboard({
     } finally {
       setReportLoading(false);
     }
-  }, [isAdmin, reportFrom, reportTo, reportPkg, reportStatus, reportIncludeFree]);
+  }, [isAdmin, hasPerm, reportFrom, reportTo, reportPkg, reportStatus, reportIncludeFree]);
 
   const loadAdminLeaderboards = useCallback(async () => {
-    if (!isAdmin) return;
+    if (!isAdmin || !hasPerm('leaderboards')) return;
     setLbLoading(true);
     try {
       const res = await api.admin.leaderboards({
@@ -337,7 +458,7 @@ export function AdminDashboard({
     } finally {
       setLbLoading(false);
     }
-  }, [isAdmin, lbContestId, lbLevel, lbBatch]);
+  }, [isAdmin, hasPerm, lbContestId, lbLevel, lbBatch]);
 
   useEffect(() => {
     void loadAdminData();
@@ -356,12 +477,20 @@ export function AdminDashboard({
     setAuthError('');
     setAuthLoading(true);
     try {
-      if (adminStatus?.needsFirstRunSetup) {
+      if (loginMode === 'sub_admin') {
+        const res = await api.auth.adminLogin({
+          loginMode: 'sub_admin',
+          adminEmail: subLoginEmail.trim(),
+          passcode,
+        });
+        setAdminToken(res.token);
+        onAdminAuthenticated(res.user);
+      } else if (adminStatus?.needsFirstRunSetup) {
         const res = await api.auth.adminClaim({ adminEmail: claimEmail, passcode });
         setAdminToken(res.token);
         onAdminAuthenticated(res.user);
       } else {
-        const res = await api.auth.adminLogin({ passcode });
+        const res = await api.auth.adminLogin({ loginMode: 'super_admin', passcode });
         setAdminToken(res.token);
         onAdminAuthenticated(res.user);
       }
@@ -906,6 +1035,95 @@ export function AdminDashboard({
     }
   }
 
+  function toggleSaPerm(perm: AdminPermissionKey, target: AdminPermissionKey[], setter: (next: AdminPermissionKey[]) => void) {
+    if (target.includes(perm)) {
+      setter(target.filter((p) => p !== perm));
+    } else {
+      setter([...target, perm]);
+    }
+  }
+
+  async function handleCreateSubAdmin(e: FormEvent) {
+    e.preventDefault();
+    setActionError('');
+    setActionMsg('');
+    if (saPerms.length === 0) {
+      setActionError('Kam se kam 1 permission select karein.');
+      return;
+    }
+    setSavingSa(true);
+    try {
+      const res = await api.admin.createSubAdmin({
+        name: saName.trim(),
+        email: saEmail.trim(),
+        passcode: saPasscode,
+        roleLabel: saRoleLabel.trim() || 'Staff Admin',
+        permissions: saPerms,
+      });
+      setSubAdminsList(res.subAdmins);
+      setSaName('');
+      setSaEmail('');
+      setSaPasscode('');
+      setActionMsg(`Sub-Admin "${res.subAdmin.name}" (${res.subAdmin.roleLabel}) ban gaya! Ab wo apne Email aur Passcode se /admin me login kar sakte hain.`);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to create sub-admin');
+    } finally {
+      setSavingSa(false);
+    }
+  }
+
+  async function handleToggleSubAdminActive(sa: SubAdminRecord) {
+    setActionError('');
+    setActionMsg('');
+    try {
+      const res = await api.admin.updateSubAdmin(sa.id, { isActive: !sa.isActive });
+      setSubAdminsList(res.subAdmins);
+      setActionMsg(`${sa.name} (${sa.email}) ab ${!sa.isActive ? 'ACTIVE' : 'PAUSED'} hai.`);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to update sub-admin status');
+    }
+  }
+
+  async function handleSaveEditSubAdmin(e: FormEvent) {
+    e.preventDefault();
+    if (!editingSa) return;
+    if (editSaPerms.length === 0) {
+      setActionError('Kam se kam 1 permission select karein.');
+      return;
+    }
+    setActionError('');
+    setActionMsg('');
+    setSavingSa(true);
+    try {
+      const res = await api.admin.updateSubAdmin(editingSa.id, {
+        name: editSaName.trim(),
+        roleLabel: editSaRoleLabel.trim() || 'Staff Admin',
+        permissions: editSaPerms,
+        ...(editSaPasscode.trim().length >= 6 ? { newPasscode: editSaPasscode } : {}),
+      });
+      setSubAdminsList(res.subAdmins);
+      setEditingSa(null);
+      setEditSaPasscode('');
+      setActionMsg(`Sub-Admin "${res.subAdmin.name}" ke permissions update ho gaye.`);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to update sub-admin');
+    } finally {
+      setSavingSa(false);
+    }
+  }
+
+  async function handleDeleteSubAdmin(sa: SubAdminRecord) {
+    setActionError('');
+    setActionMsg('');
+    try {
+      const res = await api.admin.deleteSubAdmin(sa.id);
+      setSubAdminsList(res.subAdmins);
+      setActionMsg(`Sub-Admin "${sa.name}" hata diya gaya.`);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to delete sub-admin');
+    }
+  }
+
   function getIstTodayStr(offsetDays = 0): string {
     const dt = new Date(Date.now() + offsetDays * 86400000);
     const parts = new Intl.DateTimeFormat('en-GB', {
@@ -1073,6 +1291,75 @@ export function AdminDashboard({
     triggerCsvDownload(`IBS_Transactions_${tag}.csv`, headers, rows);
   }
 
+  const availableTabs = useMemo(() => {
+    const list: Array<{ id: typeof tab; label: string }> = [];
+    if (hasPerm('questions')) {
+      list.push({ id: 'questions', label: 'Questions & Answers' });
+    }
+    if (hasPerm('contests')) {
+      list.push({ id: 'contests', label: 'Contests' });
+    }
+    if (hasPerm('leaderboards')) {
+      const totalLb =
+        lbData?.contests.reduce((sum, item) => sum + item.totalAllLevels, 0) ?? 0;
+      list.push({
+        id: 'leaderboards',
+        label: totalLb > 0 ? `🏆 Leaderboards (${totalLb})` : '🏆 Leaderboards',
+      });
+    }
+    if (hasPerm('referrals')) {
+      const pendingGifts = referralOverview?.metrics.pendingGiftClaimsCount ?? 0;
+      list.push({
+        id: 'referrals',
+        label: pendingGifts > 0 ? `Referrals & Rewards (${pendingGifts})` : 'Referrals & Level Rewards',
+      });
+    }
+    if (hasPerm('deposits') || hasPerm('withdrawals') || hasPerm('payment_settings')) {
+      const pendingCount =
+        (hasPerm('deposits') ? payments.filter((p) => p.status === 'pending_approval').length : 0) +
+        (hasPerm('withdrawals') ? withdrawals.filter((w) => w.status === 'pending').length : 0);
+      const baseLabel =
+        hasPerm('deposits') && !hasPerm('withdrawals')
+          ? 'Deposit Approvals'
+          : !hasPerm('deposits') && hasPerm('withdrawals')
+          ? 'Withdrawal Payouts'
+          : 'Deposit & Payouts';
+      list.push({
+        id: 'payments',
+        label: pendingCount > 0 ? `${baseLabel} (${pendingCount})` : baseLabel,
+      });
+    }
+    if (hasPerm('reports')) {
+      list.push({ id: 'reports', label: '📊 Daily Reports' });
+    }
+    if (hasPerm('promoters')) {
+      list.push({
+        id: 'promoters',
+        label: `🎟 Promoters (${promotersList.filter((p) => p.isActive).length})`,
+      });
+    }
+    if (hasPerm('studyhub')) {
+      list.push({ id: 'studyhub', label: '🔔 Alerts & Batches' });
+    }
+    if (isSuperAdmin) {
+      list.push({
+        id: 'subadmins',
+        label: `🛡 Sub-Admins (${subAdminsList.filter((s) => s.isActive).length})`,
+      });
+    }
+    if (hasPerm('overview')) {
+      list.push({ id: 'overview', label: 'Metrics' });
+    }
+    return list;
+  }, [hasPerm, isSuperAdmin, lbData, referralOverview, payments, withdrawals, promotersList, subAdminsList]);
+
+  useEffect(() => {
+    if (!isAdmin || availableTabs.length === 0) return;
+    if (!availableTabs.some((t) => t.id === tab)) {
+      setTab(availableTabs[0].id);
+    }
+  }, [isAdmin, availableTabs, tab]);
+
   const isolatedHeader = (
     <header className="sticky top-0 z-30 border-b border-[#f5c542]/35 bg-[#050a3a]/90 backdrop-blur-md">
       <div className="max-w-5xl mx-auto px-3.5 sm:px-6 h-14 flex items-center justify-between gap-3">
@@ -1085,7 +1372,9 @@ export function AdminDashboard({
               IBS · Isolated Admin Portal
             </p>
             <p className="text-[10px] text-[#ffd45a] truncate">
-              {isAdmin && user ? `Signed in: ${user.email}` : 'Restricted Administrator Zone'}
+              {isAdmin && user
+                ? `${isSuperAdmin ? 'Super Admin' : `Sub-Admin · ${user.adminRoleLabel || 'Staff'}`} · ${user.email}`
+                : 'Restricted Administrator Zone'}
             </p>
           </div>
         </div>
@@ -1120,70 +1409,125 @@ export function AdminDashboard({
         {isolatedHeader}
         <div className="max-w-md mx-auto px-3.5 py-10">
           <div className="stage-card p-6 space-y-5">
-          <div className="text-center space-y-2">
-            <div className="w-12 h-12 rounded-full stage-crest flex items-center justify-center mx-auto">
-              <Shield className="w-5 h-5 text-[#ffd45a]" />
+            <div className="text-center space-y-2">
+              <div className="w-12 h-12 rounded-full stage-crest flex items-center justify-center mx-auto">
+                <Shield className="w-5 h-5 text-[#ffd45a]" />
+              </div>
+              <h1 className="stage-heading font-display text-2xl font-black">
+                ⚙ {loginMode === 'sub_admin' ? 'Sub-Admin Login' : adminStatus?.needsFirstRunSetup ? 'Claim Admin Panel' : 'Admin Panel'}
+              </h1>
+              <p className="text-xs text-[#b9c3ff]">
+                {loginMode === 'sub_admin'
+                  ? 'Sign in with your assigned Sub-Admin Email & Passcode.'
+                  : adminStatus?.needsFirstRunSetup
+                  ? 'First-run setup: set your administrator email and secure passcode.'
+                  : 'Enter Super Admin passcode to unlock full administrator controls.'}
+              </p>
             </div>
-            <h1 className="stage-heading font-display text-2xl font-black">
-              ⚙ {adminStatus?.needsFirstRunSetup ? 'Claim Admin Panel' : 'Admin Panel'}
-            </h1>
-            <p className="text-xs text-[#b9c3ff]">
-              {adminStatus?.needsFirstRunSetup
-                ? 'First-run setup: set your administrator email and secure passcode.'
-                : 'Enter your administrator passcode to manage questions, contests, and payments.'}
-            </p>
-          </div>
 
-          {authError && (
-            <div className="p-3 rounded-xl bg-[#e03144]/25 border border-[#e03144] text-xs text-white font-semibold">
-              {authError}
+            <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-black/30 border border-white/15">
+              <button
+                type="button"
+                onClick={() => {
+                  setLoginMode('super_admin');
+                  setAuthError('');
+                }}
+                className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                  loginMode === 'super_admin'
+                    ? 'bg-[#f5c542] text-[#241300]'
+                    : 'text-[#cbd5ff] hover:text-white'
+                }`}
+              >
+                Super Admin
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setLoginMode('sub_admin');
+                  setAuthError('');
+                }}
+                className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                  loginMode === 'sub_admin'
+                    ? 'bg-[#f5c542] text-[#241300]'
+                    : 'text-[#cbd5ff] hover:text-white'
+                }`}
+              >
+                Sub-Admin (Staff)
+              </button>
             </div>
-          )}
 
-          <form onSubmit={handleAdminAuth} className="space-y-3.5">
-            {adminStatus?.needsFirstRunSetup && (
-              <div>
-                <label className="block text-xs font-bold text-[#ffd45a] mb-1">
-                  Administrator Email
-                </label>
-                <input
-                  type="email"
-                  required
-                  value={claimEmail}
-                  onChange={(e) => setClaimEmail(e.target.value)}
-                  placeholder="admin@institute.edu"
-                  className="stage-input w-full px-3.5 py-3 text-sm"
-                />
+            {authError && (
+              <div className="p-3 rounded-xl bg-[#e03144]/25 border border-[#e03144] text-xs text-white font-semibold">
+                {authError}
               </div>
             )}
 
-            <div>
-              <label className="block text-xs font-bold text-[#ffd45a] mb-1">
-                {adminStatus?.needsFirstRunSetup ? 'Create Admin Passcode' : 'Admin Passcode'}
-              </label>
-              <input
-                type="password"
-                required
-                minLength={6}
-                value={passcode}
-                onChange={(e) => setPasscode(e.target.value)}
-                placeholder="Minimum 6 characters"
-                className="stage-input w-full px-3.5 py-3 text-sm"
-              />
-            </div>
+            <form onSubmit={handleAdminAuth} className="space-y-3.5">
+              {loginMode === 'sub_admin' && (
+                <div>
+                  <label className="block text-xs font-bold text-[#ffd45a] mb-1">
+                    Sub-Admin Email
+                  </label>
+                  <input
+                    type="email"
+                    required
+                    value={subLoginEmail}
+                    onChange={(e) => setSubLoginEmail(e.target.value)}
+                    placeholder="staff@institute.com"
+                    className="stage-input w-full px-3.5 py-3 text-sm"
+                  />
+                </div>
+              )}
 
-            <button
-              type="submit"
-              disabled={authLoading}
-              className="stage-btn-gold w-full min-h-[48px] py-3 px-4 text-sm disabled:opacity-60"
-            >
-              {authLoading
-                ? 'Verifying...'
-                : adminStatus?.needsFirstRunSetup
-                ? 'Initialize Admin Access'
-                : 'Unlock Admin Panel'}
-            </button>
-          </form>
+              {loginMode === 'super_admin' && adminStatus?.needsFirstRunSetup && (
+                <div>
+                  <label className="block text-xs font-bold text-[#ffd45a] mb-1">
+                    Administrator Email
+                  </label>
+                  <input
+                    type="email"
+                    required
+                    value={claimEmail}
+                    onChange={(e) => setClaimEmail(e.target.value)}
+                    placeholder="admin@institute.edu"
+                    className="stage-input w-full px-3.5 py-3 text-sm"
+                  />
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-bold text-[#ffd45a] mb-1">
+                  {loginMode === 'sub_admin'
+                    ? 'Sub-Admin Passcode'
+                    : adminStatus?.needsFirstRunSetup
+                    ? 'Create Admin Passcode'
+                    : 'Super Admin Passcode'}
+                </label>
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={passcode}
+                  onChange={(e) => setPasscode(e.target.value)}
+                  placeholder="Minimum 6 characters"
+                  className="stage-input w-full px-3.5 py-3 text-sm"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={authLoading}
+                className="stage-btn-gold w-full min-h-[48px] py-3 px-4 text-sm disabled:opacity-60"
+              >
+                {authLoading
+                  ? 'Verifying...'
+                  : loginMode === 'sub_admin'
+                  ? 'Sign In as Sub-Admin'
+                  : adminStatus?.needsFirstRunSetup
+                  ? 'Initialize Admin Access'
+                  : 'Unlock Admin Panel'}
+              </button>
+            </form>
           </div>
         </div>
       </>
@@ -1198,52 +1542,25 @@ export function AdminDashboard({
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <h1 className="stage-heading font-display text-2xl sm:text-3xl font-black mt-0.5">
-              ⚙ Admin Console
+              ⚙ {isSuperAdmin ? 'Admin Console' : `${user?.adminRoleLabel || 'Sub-Admin'} Console`}
             </h1>
+            {!isSuperAdmin && user?.adminPermissions && (
+              <p className="text-[11px] text-[#93c5fd] mt-0.5">
+                Granted Roles:{' '}
+                {user.adminPermissions
+                  .map((p) => ADMIN_PERMISSION_META.find((m) => m.key === p)?.label || p)
+                  .join(' · ')}
+              </p>
+            )}
           </div>
 
           <div className="flex gap-2 overflow-x-auto pb-1">
-            {(
-              [
-                { id: 'questions', label: 'Questions & Answers' },
-                { id: 'contests', label: 'Contests' },
-                {
-                  id: 'leaderboards',
-                  label: (() => {
-                    const totalLb =
-                      lbData?.contests.reduce((sum, item) => sum + item.totalAllLevels, 0) ?? 0;
-                    return totalLb > 0 ? `🏆 Leaderboards (${totalLb})` : '🏆 Leaderboards';
-                  })(),
-                },
-                {
-                  id: 'referrals',
-                  label: (() => {
-                    const pendingGifts = referralOverview?.metrics.pendingGiftClaimsCount ?? 0;
-                    return pendingGifts > 0
-                      ? `Referrals & Rewards (${pendingGifts})`
-                      : 'Referrals & Level Rewards';
-                  })(),
-                },
-                {
-                  id: 'payments',
-                  label: (() => {
-                    const pendingCount =
-                      payments.filter((p) => p.status === 'pending_approval').length +
-                      withdrawals.filter((w) => w.status === 'pending').length;
-                    return pendingCount > 0 ? `Deposit & Payouts (${pendingCount})` : 'Deposit & Payouts';
-                  })(),
-                },
-                { id: 'reports', label: '📊 Daily Reports' },
-                { id: 'promoters', label: `🎟 Promoters (${promotersList.filter((p) => p.isActive).length})` },
-                { id: 'studyhub', label: '🔔 Alerts & Batches' },
-                { id: 'overview', label: 'Metrics' },
-              ] as const
-            ).map((item) => (
+            {availableTabs.map((item) => (
               <button
                 key={item.id}
                 type="button"
                 onClick={() => setTab(item.id)}
-                className={`flex-none min-h-[40px] px-3.5 py-1.5 rounded-full border text-xs font-bold ${
+                className={`flex-none min-h-[40px] px-3.5 py-1.5 rounded-full border text-xs font-bold whitespace-nowrap ${
                   tab === item.id
                     ? 'stage-btn-gold'
                     : 'bg-white/10 border-[#f5c542]/45 text-white'
@@ -1255,32 +1572,34 @@ export function AdminDashboard({
           </div>
         </div>
 
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-          <div className="stage-subcard p-3.5">
-            <p className="text-[11px] text-[#b9c3ff]">Revenue</p>
-            <p className="font-mono text-xl font-black text-[#4ade80] tabular-nums mt-0.5">
-              ₹{(overview?.metrics.totalRevenueInr ?? 0).toLocaleString('en-IN')}
-            </p>
+        {hasPerm('overview') && (
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="stage-subcard p-3.5">
+              <p className="text-[11px] text-[#b9c3ff]">Revenue</p>
+              <p className="font-mono text-xl font-black text-[#4ade80] tabular-nums mt-0.5">
+                ₹{(overview?.metrics.totalRevenueInr ?? 0).toLocaleString('en-IN')}
+              </p>
+            </div>
+            <div className="stage-subcard p-3.5">
+              <p className="text-[11px] text-[#b9c3ff]">Paid Seats</p>
+              <p className="font-mono text-xl font-black text-white tabular-nums mt-0.5">
+                {overview?.metrics.paidRegistrations ?? 0}
+              </p>
+            </div>
+            <div className="stage-subcard p-3.5">
+              <p className="text-[11px] text-[#b9c3ff]">Questions</p>
+              <p className="font-mono text-xl font-black text-[#ffd45a] tabular-nums mt-0.5">
+                {overview?.metrics.totalQuestions ?? questions.length}
+              </p>
+            </div>
+            <div className="stage-subcard p-3.5">
+              <p className="text-[11px] text-[#b9c3ff]">Live Contests</p>
+              <p className="font-mono text-xl font-black text-[#38bdf8] tabular-nums mt-0.5">
+                {overview?.metrics.liveContests ?? 0}/{overview?.metrics.totalContests ?? 0}
+              </p>
+            </div>
           </div>
-          <div className="stage-subcard p-3.5">
-            <p className="text-[11px] text-[#b9c3ff]">Paid Seats</p>
-            <p className="font-mono text-xl font-black text-white tabular-nums mt-0.5">
-              {overview?.metrics.paidRegistrations ?? 0}
-            </p>
-          </div>
-          <div className="stage-subcard p-3.5">
-            <p className="text-[11px] text-[#b9c3ff]">Questions</p>
-            <p className="font-mono text-xl font-black text-[#ffd45a] tabular-nums mt-0.5">
-              {overview?.metrics.totalQuestions ?? questions.length}
-            </p>
-          </div>
-          <div className="stage-subcard p-3.5">
-            <p className="text-[11px] text-[#b9c3ff]">Live Contests</p>
-            <p className="font-mono text-xl font-black text-[#38bdf8] tabular-nums mt-0.5">
-              {overview?.metrics.liveContests ?? 0}/{overview?.metrics.totalContests ?? 0}
-            </p>
-          </div>
-        </div>
+        )}
       </div>
 
       {actionError && (
@@ -2204,6 +2523,7 @@ export function AdminDashboard({
         return (
           <div className="space-y-4">
             {/* Official Deposit Details (UPI, Auto QR & Bank Transfer) */}
+            {hasPerm('payment_settings') && (
             <form onSubmit={savePaymentSettings} className="stage-card p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
@@ -2326,8 +2646,10 @@ export function AdminDashboard({
                 </button>
               </div>
             </form>
+            )}
 
             {/* UTR Payment Verification & Approval Queue */}
+            {hasPerm('deposits') && (
             <div className="stage-card p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <h2 className="stage-heading font-display text-base font-black">
@@ -2469,9 +2791,10 @@ export function AdminDashboard({
                 </div>
               )}
             </div>
+            )}
 
             {/* Wallet Withdrawal Requests (Payout Queue) */}
-            {(() => {
+            {hasPerm('withdrawals') && (() => {
               const wPending = withdrawals.filter((w) => w.status === 'pending').length;
               const wApproved = withdrawals.filter((w) => w.status === 'approved').length;
               const wRejected = withdrawals.filter((w) => w.status === 'rejected').length;
@@ -4325,6 +4648,298 @@ export function AdminDashboard({
               </div>
             )}
           </div>
+        </div>
+      )}
+
+      {tab === 'subadmins' && isSuperAdmin && (
+        <div className="space-y-4">
+          <form onSubmit={handleCreateSubAdmin} className="stage-card p-5 space-y-4">
+            <div className="flex items-start gap-2.5">
+              <Shield className="w-5 h-5 text-[#ffd45a] shrink-0 mt-0.5" />
+              <div>
+                <h2 className="stage-heading font-display text-lg font-black">
+                  Create Role-Based Sub-Admin
+                </h2>
+                <p className="text-xs text-[#b9c3ff]">
+                  Alag-alag kaam ke liye alag Sub-Admin banayein (jaise sirf Deposit Approve, sirf Withdrawal Payout, ya sirf Question Answer set karna). Har Sub-Admin ko sirf wahi tabs dikhenge jo aap allow karenge.
+                </p>
+              </div>
+            </div>
+
+            {/* Quick Role Presets */}
+            <div className="space-y-1.5">
+              <p className="text-[11px] font-bold text-[#ffd45a]">Quick Role Presets:</p>
+              <div className="flex flex-wrap gap-1.5">
+                {SUB_ADMIN_PRESETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => {
+                      setSaRoleLabel(preset.roleTitle);
+                      setSaPerms([...preset.permissions]);
+                    }}
+                    className="stage-btn min-h-[34px] px-3 py-1 text-xs font-bold whitespace-nowrap"
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+              <input
+                type="text"
+                required
+                value={saName}
+                onChange={(e) => setSaName(e.target.value)}
+                placeholder="Staff Full Name *"
+                className="stage-input px-3.5 py-2.5 text-sm"
+              />
+              <input
+                type="email"
+                required
+                value={saEmail}
+                onChange={(e) => setSaEmail(e.target.value)}
+                placeholder="Login Email *"
+                className="stage-input px-3.5 py-2.5 text-sm"
+              />
+              <input
+                type="password"
+                required
+                minLength={6}
+                value={saPasscode}
+                onChange={(e) => setSaPasscode(e.target.value)}
+                placeholder="Passcode (min 6 chars) *"
+                className="stage-input px-3.5 py-2.5 text-sm"
+              />
+              <input
+                type="text"
+                required
+                value={saRoleLabel}
+                onChange={(e) => setSaRoleLabel(e.target.value)}
+                placeholder="Role Title (e.g. Deposit Manager)"
+                className="stage-input px-3.5 py-2.5 text-sm"
+              />
+            </div>
+
+            <div className="space-y-2">
+              <p className="text-[11px] font-bold text-[#93c5fd]">
+                Select Permissions ({saPerms.length} selected):
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                {ADMIN_PERMISSION_META.map((perm) => {
+                  const checked = saPerms.includes(perm.key);
+                  return (
+                    <label
+                      key={perm.key}
+                      className={`rounded-xl p-2.5 border cursor-pointer flex items-start gap-2.5 transition-colors ${
+                        checked
+                          ? 'bg-[#0e1e7a] border-[#ffd45a]'
+                          : 'bg-black/20 border-white/10 hover:border-white/30'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => toggleSaPerm(perm.key, saPerms, setSaPerms)}
+                        className="mt-0.5 accent-[#ffd45a]"
+                      />
+                      <span className="min-w-0">
+                        <span className="block text-xs font-bold text-white">{perm.label}</span>
+                        <span className="block text-[10.5px] text-[#b9c3ff]">{perm.desc}</span>
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                disabled={savingSa}
+                className="stage-btn-gold min-h-[44px] px-5 py-2 text-xs font-black inline-flex items-center gap-1.5 disabled:opacity-60"
+              >
+                <Plus className="w-4 h-4" />
+                <span>{savingSa ? 'Creating...' : 'Create Sub-Admin'}</span>
+              </button>
+            </div>
+          </form>
+
+          {/* Existing Sub-Admins List */}
+          <div className="stage-card p-5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="stage-heading font-display text-base sm:text-lg font-black">
+                Configured Sub-Admins ({subAdminsList.length})
+              </h2>
+              <span className="text-[11px] font-mono text-[#4ade80] tabular-nums">
+                Active: {subAdminsList.filter((s) => s.isActive).length}
+              </span>
+            </div>
+
+            {subAdminsList.length === 0 ? (
+              <div className="stage-subcard p-6 text-center text-xs text-[#b9c3ff]">
+                Abhi koi Sub-Admin nahi bana hai. Upar form se alag-alag role ke liye Sub-Admins banayein.
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {subAdminsList.map((sa) => (
+                  <div key={sa.id} className="stage-subcard p-4 space-y-2.5">
+                    <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2.5">
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2 text-xs">
+                          <span
+                            className={`font-extrabold uppercase ${
+                              sa.isActive ? 'text-[#4ade80]' : 'text-[#94a3b8]'
+                            }`}
+                          >
+                            {sa.isActive ? 'ACTIVE' : 'PAUSED'}
+                          </span>
+                          <span aria-hidden="true" className="text-white/30">·</span>
+                          <span className="font-bold text-[#ffd45a]">{sa.roleLabel}</span>
+                          {sa.lastLoginAt && (
+                            <>
+                              <span aria-hidden="true" className="text-white/30">·</span>
+                              <span className="font-mono text-[10.5px] text-[#93c5fd]">
+                                Last Login: {new Date(sa.lastLoginAt).toLocaleString()}
+                              </span>
+                            </>
+                          )}
+                        </div>
+                        <p className="text-sm font-bold text-white truncate">
+                          {sa.name}{' '}
+                          <span className="text-xs font-mono font-normal text-[#cbd5ff]">
+                            ({sa.email})
+                          </span>
+                        </p>
+                        <p className="text-[11px] text-[#bfdbfe]">
+                          Permissions:{' '}
+                          <span className="text-white font-semibold">
+                            {sa.permissions
+                              .map((p) => ADMIN_PERMISSION_META.find((m) => m.key === p)?.label || p)
+                              .join(' · ')}
+                          </span>
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingSa(sa);
+                            setEditSaName(sa.name);
+                            setEditSaRoleLabel(sa.roleLabel);
+                            setEditSaPerms([...sa.permissions]);
+                            setEditSaPasscode('');
+                          }}
+                          className="stage-btn min-h-[36px] px-3 py-1 text-xs font-bold inline-flex items-center gap-1"
+                        >
+                          <Edit3 className="w-3.5 h-3.5 text-[#ffd45a]" />
+                          Edit Roles
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleToggleSubAdminActive(sa)}
+                          className="stage-btn min-h-[36px] px-3 py-1 text-xs font-bold"
+                        >
+                          {sa.isActive ? 'Pause' : 'Activate'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteSubAdmin(sa)}
+                          className="min-h-[36px] px-3 py-1 rounded-full bg-[#e03144]/25 border border-[#e03144] text-[#ffb3bc] text-xs font-bold inline-flex items-center gap-1"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          Remove
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {editingSa && (
+            <div className="fixed inset-0 z-50 bg-[#050a3a]/85 backdrop-blur-sm flex items-center justify-center p-4">
+              <form
+                onSubmit={handleSaveEditSubAdmin}
+                className="stage-card w-full max-w-2xl max-h-[90dvh] overflow-y-auto p-5 space-y-4"
+              >
+                <h3 className="stage-heading font-display text-lg font-black">
+                  Edit Sub-Admin · {editingSa.email}
+                </h3>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <input
+                    type="text"
+                    required
+                    value={editSaName}
+                    onChange={(e) => setEditSaName(e.target.value)}
+                    placeholder="Staff Name"
+                    className="stage-input px-3 py-2 text-sm"
+                  />
+                  <input
+                    type="text"
+                    required
+                    value={editSaRoleLabel}
+                    onChange={(e) => setEditSaRoleLabel(e.target.value)}
+                    placeholder="Role Title"
+                    className="stage-input px-3 py-2 text-sm"
+                  />
+                  <input
+                    type="password"
+                    minLength={6}
+                    value={editSaPasscode}
+                    onChange={(e) => setEditSaPasscode(e.target.value)}
+                    placeholder="New Passcode (optional)"
+                    className="stage-input px-3 py-2 text-sm"
+                  />
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {ADMIN_PERMISSION_META.map((perm) => {
+                    const checked = editSaPerms.includes(perm.key);
+                    return (
+                      <label
+                        key={perm.key}
+                        className={`rounded-xl p-2.5 border cursor-pointer flex items-start gap-2.5 ${
+                          checked
+                            ? 'bg-[#0e1e7a] border-[#ffd45a]'
+                            : 'bg-black/20 border-white/10'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleSaPerm(perm.key, editSaPerms, setEditSaPerms)}
+                          className="mt-0.5 accent-[#ffd45a]"
+                        />
+                        <span className="min-w-0">
+                          <span className="block text-xs font-bold text-white">{perm.label}</span>
+                          <span className="block text-[10.5px] text-[#b9c3ff]">{perm.desc}</span>
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditingSa(null)}
+                    className="stage-btn min-h-[40px] px-4 py-2 text-xs"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingSa}
+                    className="stage-btn-gold min-h-[40px] px-5 py-2 text-xs font-black disabled:opacity-60"
+                  >
+                    {savingSa ? 'Saving...' : 'Save Permissions'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
         </div>
       )}
 

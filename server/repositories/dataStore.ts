@@ -10,8 +10,10 @@ import {
   promoters,
   questions,
   referralCommissions,
+  subAdmins,
   users,
 } from '../../src/db/schema.ts';
+import { sanitizeAdminPermissions, type AdminPermissionKey } from '../config/adminPermissions.js';
 import type {
   ContestStatus,
   DifficultyLevel,
@@ -1489,6 +1491,151 @@ export const db = {
         return deleted.length > 0;
       } catch (err) {
         throw wrapDbError('promoters.delete', err);
+      }
+    },
+  },
+
+  subAdmins: {
+    async listAll() {
+      try {
+        const rows = await pgDb.select().from(subAdmins).orderBy(desc(subAdmins.id));
+        return rows.map((r) => ({
+          id: r.id,
+          name: r.name,
+          email: r.email,
+          roleLabel: r.roleLabel,
+          permissions: sanitizeAdminPermissions(r.permissions),
+          isActive: r.isActive,
+          addedBy: r.addedBy,
+          lastLoginAt: r.lastLoginAt instanceof Date ? r.lastLoginAt.toISOString() : r.lastLoginAt ? String(r.lastLoginAt) : null,
+          createdAt: r.createdAt instanceof Date ? r.createdAt.toISOString() : String(r.createdAt),
+        }));
+      } catch (err) {
+        throw wrapDbError('subAdmins.listAll', err);
+      }
+    },
+
+    async findByEmail(email: string) {
+      try {
+        const clean = email.trim().toLowerCase();
+        if (!clean) return null;
+        const rows = await pgDb.select().from(subAdmins).where(eq(subAdmins.email, clean)).limit(1);
+        return rows[0] || null;
+      } catch (err) {
+        throw wrapDbError('subAdmins.findByEmail', err);
+      }
+    },
+
+    async findById(id: number) {
+      try {
+        const rows = await pgDb.select().from(subAdmins).where(eq(subAdmins.id, id)).limit(1);
+        return rows[0] || null;
+      } catch (err) {
+        throw wrapDbError('subAdmins.findById', err);
+      }
+    },
+
+    async create(input: {
+      name: string;
+      email: string;
+      passcodeHash: string;
+      roleLabel: string;
+      permissions: AdminPermissionKey[];
+      addedBy: string;
+    }) {
+      try {
+        const cleanEmail = input.email.trim().toLowerCase();
+        const [created] = await pgDb
+          .insert(subAdmins)
+          .values({
+            name: input.name.trim(),
+            email: cleanEmail,
+            passcodeHash: input.passcodeHash,
+            roleLabel: input.roleLabel.trim() || 'Staff Admin',
+            permissions: sanitizeAdminPermissions(input.permissions),
+            isActive: true,
+            addedBy: input.addedBy || 'admin',
+          })
+          .returning();
+        return {
+          id: created.id,
+          name: created.name,
+          email: created.email,
+          roleLabel: created.roleLabel,
+          permissions: sanitizeAdminPermissions(created.permissions),
+          isActive: created.isActive,
+          addedBy: created.addedBy,
+          lastLoginAt: null as string | null,
+          createdAt: created.createdAt instanceof Date ? created.createdAt.toISOString() : String(created.createdAt),
+        };
+      } catch (err) {
+        throw wrapDbError('subAdmins.create', err);
+      }
+    },
+
+    async update(
+      id: number,
+      patch: {
+        name?: string;
+        roleLabel?: string;
+        permissions?: AdminPermissionKey[];
+        isActive?: boolean;
+        passcodeHash?: string;
+      }
+    ) {
+      try {
+        const updateData: Record<string, unknown> = {};
+        if (typeof patch.name === 'string') updateData.name = patch.name.trim();
+        if (typeof patch.roleLabel === 'string') updateData.roleLabel = patch.roleLabel.trim() || 'Staff Admin';
+        if (Array.isArray(patch.permissions)) {
+          updateData.permissions = sanitizeAdminPermissions(patch.permissions);
+        }
+        if (typeof patch.isActive === 'boolean') updateData.isActive = patch.isActive;
+        if (typeof patch.passcodeHash === 'string' && patch.passcodeHash) {
+          updateData.passcodeHash = patch.passcodeHash;
+        }
+        const [updated] = await pgDb
+          .update(subAdmins)
+          .set(updateData)
+          .where(eq(subAdmins.id, id))
+          .returning();
+        if (!updated) return null;
+        return {
+          id: updated.id,
+          name: updated.name,
+          email: updated.email,
+          roleLabel: updated.roleLabel,
+          permissions: sanitizeAdminPermissions(updated.permissions),
+          isActive: updated.isActive,
+          addedBy: updated.addedBy,
+          lastLoginAt: updated.lastLoginAt instanceof Date ? updated.lastLoginAt.toISOString() : updated.lastLoginAt ? String(updated.lastLoginAt) : null,
+          createdAt: updated.createdAt instanceof Date ? updated.createdAt.toISOString() : String(updated.createdAt),
+        };
+      } catch (err) {
+        throw wrapDbError('subAdmins.update', err);
+      }
+    },
+
+    async touchLastLogin(id: number) {
+      try {
+        await pgDb
+          .update(subAdmins)
+          .set({ lastLoginAt: new Date() })
+          .where(eq(subAdmins.id, id));
+      } catch {
+        // non-fatal
+      }
+    },
+
+    async delete(id: number): Promise<boolean> {
+      try {
+        const deleted = await pgDb
+          .delete(subAdmins)
+          .where(eq(subAdmins.id, id))
+          .returning({ id: subAdmins.id });
+        return deleted.length > 0;
+      } catch (err) {
+        throw wrapDbError('subAdmins.delete', err);
       }
     },
   },

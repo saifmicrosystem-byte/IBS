@@ -1,6 +1,7 @@
 import type { LangCode } from './i18n';
 import type {
   AdminLeaderboardsResponse,
+  AdminPermissionKey,
   AdminReferralOverviewData,
   AdminTransactionReportData,
   AdmitCardData,
@@ -25,6 +26,7 @@ import type {
   ScholarshipAlertItem,
   SchoolBatchRecord,
   StudentGiftTier,
+  SubAdminRecord,
   UserProfile,
   WinnersWallEntry,
   WithdrawalRequest,
@@ -135,7 +137,7 @@ export const api = {
         body: JSON.stringify(payload),
       });
     },
-    adminLogin(payload: { passcode: string; adminEmail?: string }) {
+    adminLogin(payload: { passcode: string; adminEmail?: string; loginMode?: 'super_admin' | 'sub_admin' }) {
       return request<{ token: string; user: UserProfile }>('/api/auth/admin/login', {
         method: 'POST',
         body: JSON.stringify(payload),
@@ -681,6 +683,50 @@ export const api = {
       const query = qs.toString();
       return adminRequest<AdminLeaderboardsResponse>(
         `/api/admin/leaderboards${query ? `?${query}` : ''}`
+      );
+    },
+    subAdmins() {
+      return adminRequest<{ subAdmins: SubAdminRecord[] }>('/api/admin/sub-admins');
+    },
+    createSubAdmin(payload: {
+      name: string;
+      email: string;
+      passcode: string;
+      roleLabel: string;
+      permissions: AdminPermissionKey[];
+    }) {
+      return adminRequest<{ subAdmin: SubAdminRecord; subAdmins: SubAdminRecord[] }>(
+        '/api/admin/sub-admins',
+        {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        }
+      );
+    },
+    updateSubAdmin(
+      id: number,
+      payload: {
+        name?: string;
+        roleLabel?: string;
+        permissions?: AdminPermissionKey[];
+        isActive?: boolean;
+        newPasscode?: string;
+      }
+    ) {
+      return adminRequest<{ subAdmin: SubAdminRecord; subAdmins: SubAdminRecord[] }>(
+        `/api/admin/sub-admins/${id}`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify(payload),
+        }
+      );
+    },
+    deleteSubAdmin(id: number) {
+      return adminRequest<{ deleted: boolean; subAdmins: SubAdminRecord[] }>(
+        `/api/admin/sub-admins/${id}`,
+        {
+          method: 'DELETE',
+        }
       );
     },
   },

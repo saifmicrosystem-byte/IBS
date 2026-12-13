@@ -7,6 +7,11 @@ import { adminAuth } from '../lib/firebase-admin.ts';
 import { getOrCreateUser } from '../../src/db/users.ts';
 import { bindReferralByCode, getUserReferralAccess } from '../services/referralService.js';
 import {
+  ALL_ADMIN_PERMISSIONS,
+  sanitizeAdminPermissions,
+  type AdminPermissionKey,
+} from '../config/adminPermissions.js';
+import {
   AuthenticatedRequest,
   requireAuth,
   sanitizeInput,
@@ -49,7 +54,8 @@ const adminClaimSchema = z.object({
 
 const adminLoginSchema = z.object({
   passcode: z.string().min(1, 'Admin passcode is required'),
-  adminEmail: z.string().trim().email().optional(),
+  adminEmail: z.string().trim().email('Enter a valid email address').optional(),
+  loginMode: z.enum(['super_admin', 'sub_admin']).optional(),
 });
 
 function serializeUser(u: {
@@ -71,6 +77,9 @@ function serializeUser(u: {
   lastCheckinDateIst?: string;
   currentRankTitle?: string;
   isPromoter?: boolean;
+  adminType?: 'super_admin' | 'sub_admin';
+  adminPermissions?: AdminPermissionKey[];
+  adminRoleLabel?: string;
 }) {
   const referralUnlocked = Boolean(u.referralUnlocked);
   return {
@@ -92,6 +101,9 @@ function serializeUser(u: {
     lastCheckinDateIst: u.lastCheckinDateIst || '',
     currentRankTitle: u.currentRankTitle || 'Member',
     isPromoter: Boolean(u.isPromoter),
+    ...(u.adminType ? { adminType: u.adminType } : {}),
+    ...(u.adminPermissions ? { adminPermissions: u.adminPermissions } : {}),
+    ...(u.adminRoleLabel ? { adminRoleLabel: u.adminRoleLabel } : {}),
   };
 }
 
@@ -378,9 +390,21 @@ router.post('/admin/claim', async (req, res) => {
       email: adminUser.email,
       name: adminUser.name,
       role: 'admin',
+      adminType: 'super_admin',
+      adminPermissions: ALL_ADMIN_PERMISSIONS,
+      adminRoleLabel: 'Super Admin',
     });
 
-    res.status(201).json({ token, user: serializeUser({ ...adminUser, role: 'admin' }) });
+    res.status(201).json({
+      token,
+      user: serializeUser({
+        ...adminUser,
+        role: 'admin',
+        adminType: 'super_admin',
+        adminPermissions: ALL_ADMIN_PERMISSIONS,
+        adminRoleLabel: 'Super Admin',
+      }),
+    });
   } catch {
     res.status(500).json({ error: 'Failed to initialize admin access' });
   }
@@ -392,6 +416,58 @@ router.post('/admin/login', async (req, res) => {
     const parsed = adminLoginSchema.safeParse(body);
     if (!parsed.success) {
       res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid admin login' });
+      return;
+    }
+
+    if (parsed.data.loginMode === 'sub_admin') {
+      const subEmail = parsed.data.adminEmail?.trim().toLowerCase() || '';
+      if (!subEmail) {
+        res.status(400).json({ error: 'Sub-Admin email is required' });
+        return;
+      }
+      const subAdmin = await db.subAdmins.findByEmail(subEmail);
+      if (!subAdmin) {
+        res.status(401).json({ error: 'Invalid Sub-Admin email or passcode' });
+        return;
+      }
+      if (!subAdmin.isActive) {
+        res.status(403).json({ error: 'Your Sub-Admin account has been paused by the Super Admin' });
+        return;
+      }
+      const ok = await bcrypt.compare(parsed.data.passcode, subAdmin.passcodeHash);
+      if (!ok) {
+        res.status(401).json({ error: 'Invalid Sub-Admin email or passcode' });
+        return;
+      }
+
+      await db.subAdmins.touchLastLogin(subAdmin.id);
+      const permissions = sanitizeAdminPermissions(subAdmin.permissions);
+      const token = signAuthToken({
+        userId: `subadmin:${subAdmin.id}`,
+        subAdminId: subAdmin.id,
+        email: subAdmin.email,
+        name: subAdmin.name,
+        role: 'admin',
+        adminType: 'sub_admin',
+        adminPermissions: permissions,
+        adminRoleLabel: subAdmin.roleLabel,
+      });
+
+      res.json({
+        token,
+        user: serializeUser({
+          _id: `subadmin:${subAdmin.id}`,
+          name: subAdmin.name,
+          email: subAdmin.email,
+          role: 'admin',
+          institution: subAdmin.roleLabel,
+          xp: 0,
+          streakDays: 1,
+          adminType: 'sub_admin',
+          adminPermissions: permissions,
+          adminRoleLabel: subAdmin.roleLabel,
+        }),
+      });
       return;
     }
 
@@ -432,9 +508,21 @@ router.post('/admin/login', async (req, res) => {
       email: adminUser.email,
       name: adminUser.name,
       role: 'admin',
+      adminType: 'super_admin',
+      adminPermissions: ALL_ADMIN_PERMISSIONS,
+      adminRoleLabel: 'Super Admin',
     });
 
-    res.json({ token, user: serializeUser({ ...adminUser, role: 'admin' }) });
+    res.json({
+      token,
+      user: serializeUser({
+        ...adminUser,
+        role: 'admin',
+        adminType: 'super_admin',
+        adminPermissions: ALL_ADMIN_PERMISSIONS,
+        adminRoleLabel: 'Super Admin',
+      }),
+    });
   } catch {
     res.status(500).json({ error: 'Admin authentication failed' });
   }

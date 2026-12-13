@@ -1,10 +1,19 @@
 import { Router } from 'express';
+import bcrypt from 'bcryptjs';
 import { desc, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { pgDb } from '../../src/db/index.ts';
 import { scholarshipAlerts, schoolBatchMembers, schoolBatches } from '../../src/db/schema.ts';
 import { db, normalizePhoneNumber } from '../repositories/dataStore.js';
-import { AuthenticatedRequest, requireAdmin, requireAuth, sanitizeInput } from '../middleware/auth.js';
+import { sanitizeAdminPermissions } from '../config/adminPermissions.js';
+import {
+  AuthenticatedRequest,
+  requireAdmin,
+  requireAuth,
+  requirePermission,
+  requireSuperAdmin,
+  sanitizeInput,
+} from '../middleware/auth.js';
 import { realtimeHub } from '../services/realtimeService.js';
 import {
   getTtsCacheStats,
@@ -64,7 +73,18 @@ const contestSchema = z.object({
   status: z.enum(['upcoming', 'live', 'completed']).default('live'),
 });
 
-router.get('/overview', async (_req, res) => {
+router.get('/session', (req: AuthenticatedRequest, res) => {
+  res.json({
+    userId: req.user?.userId,
+    email: req.user?.email,
+    name: req.user?.name,
+    adminType: req.user?.adminType || 'super_admin',
+    adminRoleLabel: req.user?.adminRoleLabel || 'Super Admin',
+    adminPermissions: req.user?.adminPermissions || [],
+  });
+});
+
+router.get('/overview', requirePermission('overview'), async (_req, res) => {
   try {
     const [questions, contests, payments, users, attempts] = await Promise.all([
       db.questions.find(),
@@ -95,7 +115,7 @@ router.get('/overview', async (_req, res) => {
   }
 });
 
-router.get('/questions', async (req, res) => {
+router.get('/questions', requirePermission('questions'), async (req, res) => {
   try {
     const subject = typeof req.query.subject === 'string' ? req.query.subject : 'all';
     const difficulty = typeof req.query.difficulty === 'string' ? req.query.difficulty : 'all';
@@ -109,7 +129,7 @@ router.get('/questions', async (req, res) => {
   }
 });
 
-router.post('/questions', async (req: AuthenticatedRequest, res) => {
+router.post('/questions', requirePermission('questions'), async (req: AuthenticatedRequest, res) => {
   try {
     const body = sanitizeInput(req.body);
     const parsed = questionSchema.safeParse(body);
@@ -128,7 +148,7 @@ router.post('/questions', async (req: AuthenticatedRequest, res) => {
   }
 });
 
-router.post('/questions/bulk', async (req: AuthenticatedRequest, res) => {
+router.post('/questions/bulk', requirePermission('questions'), async (req: AuthenticatedRequest, res) => {
   try {
     const body = sanitizeInput(req.body);
     const bulkSchema = z.object({ questions: z.array(questionSchema).min(1).max(50) });
@@ -147,7 +167,7 @@ router.post('/questions/bulk', async (req: AuthenticatedRequest, res) => {
   }
 });
 
-router.patch('/questions/:id', async (req, res) => {
+router.patch('/questions/:id', requirePermission('questions'), async (req, res) => {
   try {
     const body = sanitizeInput(req.body);
     const parsed = questionSchema.partial().safeParse(body);
@@ -166,7 +186,7 @@ router.patch('/questions/:id', async (req, res) => {
   }
 });
 
-router.delete('/questions/:id', async (req, res) => {
+router.delete('/questions/:id', requirePermission('questions'), async (req, res) => {
   try {
     const deleted = await db.questions.delete(req.params.id);
     if (!deleted) {
@@ -179,7 +199,7 @@ router.delete('/questions/:id', async (req, res) => {
   }
 });
 
-router.get('/contests', async (_req, res) => {
+router.get('/contests', requirePermission('contests', 'leaderboards', 'questions'), async (_req, res) => {
   try {
     const contests = await db.contests.findAll();
     res.json({ contests });
@@ -188,7 +208,7 @@ router.get('/contests', async (_req, res) => {
   }
 });
 
-router.post('/contests', async (req, res) => {
+router.post('/contests', requirePermission('contests'), async (req, res) => {
   try {
     const body = sanitizeInput(req.body);
     const parsed = contestSchema.safeParse(body);
@@ -226,7 +246,7 @@ router.post('/contests', async (req, res) => {
   }
 });
 
-router.patch('/contests/:id', async (req, res) => {
+router.patch('/contests/:id', requirePermission('contests', 'leaderboards'), async (req, res) => {
   try {
     const body = sanitizeInput(req.body);
     const parsed = contestSchema.partial().safeParse(body);
@@ -246,7 +266,7 @@ router.patch('/contests/:id', async (req, res) => {
   }
 });
 
-router.delete('/contests/:id', async (req, res) => {
+router.delete('/contests/:id', requirePermission('contests'), async (req, res) => {
   try {
     const deleted = await db.contests.delete(req.params.id);
     if (!deleted) {
@@ -259,11 +279,18 @@ router.delete('/contests/:id', async (req, res) => {
   }
 });
 
-router.get('/payments', async (_req, res) => {
+router.get('/payments', requirePermission('deposits', 'payment_settings'), async (req: AuthenticatedRequest, res) => {
   try {
+    const canDeposits =
+      req.user?.adminType === 'super_admin' ||
+      Boolean(req.user?.adminPermissions?.includes('deposits'));
+    const canSettings =
+      req.user?.adminType === 'super_admin' ||
+      Boolean(req.user?.adminPermissions?.includes('payment_settings'));
+
     const [allPayments, settings] = await Promise.all([
-      db.payments.listAll(),
-      db.paymentSettings.getOrCreate(),
+      canDeposits ? db.payments.listAll() : Promise.resolve([]),
+      canSettings ? db.paymentSettings.getOrCreate() : Promise.resolve(null),
     ]);
     const priority: Record<string, number> = {
       pending_approval: 0,
@@ -275,13 +302,24 @@ router.get('/payments', async (_req, res) => {
     const sorted = [...allPayments].sort(
       (a, b) => (priority[a.status] ?? 9) - (priority[b.status] ?? 9)
     );
-    res.json({ payments: sorted, settings });
+    res.json({
+      payments: sorted,
+      settings: settings || {
+        upiId: '',
+        payeeName: '',
+        bankName: '',
+        accountHolder: '',
+        accountNumber: '',
+        ifscCode: '',
+        instructions: '',
+      },
+    });
   } catch {
     res.status(500).json({ error: 'Failed to load payment ledger' });
   }
 });
 
-router.put('/payment-settings', async (req, res) => {
+router.put('/payment-settings', requirePermission('payment_settings'), async (req, res) => {
   try {
     const body = sanitizeInput(req.body || {});
     const schema = z.object({
@@ -324,7 +362,7 @@ router.put('/payment-settings', async (req, res) => {
   }
 });
 
-router.post('/payments/:id/approve', async (req: AuthenticatedRequest, res) => {
+router.post('/payments/:id/approve', requirePermission('deposits'), async (req: AuthenticatedRequest, res) => {
   try {
     const body = sanitizeInput(req.body || {});
     const reviewNote = typeof (body as { reviewNote?: unknown }).reviewNote === 'string'
@@ -381,7 +419,7 @@ router.post('/payments/:id/approve', async (req: AuthenticatedRequest, res) => {
   }
 });
 
-router.post('/payments/:id/reject', async (req: AuthenticatedRequest, res) => {
+router.post('/payments/:id/reject', requirePermission('deposits'), async (req: AuthenticatedRequest, res) => {
   try {
     const body = sanitizeInput(req.body || {});
     const reviewNote = typeof (body as { reviewNote?: unknown }).reviewNote === 'string'
@@ -421,7 +459,7 @@ router.post('/payments/:id/reject', async (req: AuthenticatedRequest, res) => {
   }
 });
 
-router.get('/tts-cache/stats', async (_req, res) => {
+router.get('/tts-cache/stats', requirePermission('questions'), async (_req, res) => {
   try {
     const stats = await getTtsCacheStats();
     res.json(stats);
@@ -430,7 +468,7 @@ router.get('/tts-cache/stats', async (_req, res) => {
   }
 });
 
-router.post('/tts-cache/pregenerate', async (req, res) => {
+router.post('/tts-cache/pregenerate', requirePermission('questions'), async (req, res) => {
   try {
     const body = sanitizeInput(req.body || {});
     const schema = z.object({
@@ -497,7 +535,7 @@ router.post('/tts-cache/pregenerate', async (req, res) => {
 });
 
 // Admin Referral & Rank Rewards Full Control
-router.get('/referrals', async (_req, res) => {
+router.get('/referrals', requirePermission('referrals'), async (_req, res) => {
   try {
     const overview = await getAdminReferralOverview();
     res.json(overview);
@@ -506,7 +544,7 @@ router.get('/referrals', async (_req, res) => {
   }
 });
 
-router.put('/referrals/settings', async (req, res) => {
+router.put('/referrals/settings', requirePermission('referrals'), async (req, res) => {
   try {
     const body = sanitizeInput(req.body || {});
     const rankTierSchema = z.object({
@@ -560,7 +598,7 @@ router.put('/referrals/settings', async (req, res) => {
   }
 });
 
-router.post('/referrals/settle-income-share', async (req, res) => {
+router.post('/referrals/settle-income-share', requirePermission('referrals'), async (req, res) => {
   try {
     const body = sanitizeInput(req.body || {});
     const schema = z.object({
@@ -584,7 +622,7 @@ router.post('/referrals/settle-income-share', async (req, res) => {
   }
 });
 
-router.post('/referrals/manual-reward', async (req, res) => {
+router.post('/referrals/manual-reward', requirePermission('referrals'), async (req, res) => {
   try {
     const body = sanitizeInput(req.body || {});
     const schema = z.object({
@@ -608,7 +646,7 @@ router.post('/referrals/manual-reward', async (req, res) => {
 });
 
 // Admin Wallet Withdrawal Queue & Payout Control
-router.get('/withdrawals', async (_req, res) => {
+router.get('/withdrawals', requirePermission('withdrawals'), async (_req, res) => {
   try {
     const withdrawals = await listAllWithdrawals();
     res.json({ withdrawals });
@@ -617,7 +655,7 @@ router.get('/withdrawals', async (_req, res) => {
   }
 });
 
-router.post('/withdrawals/:id/approve', async (req: AuthenticatedRequest, res) => {
+router.post('/withdrawals/:id/approve', requirePermission('withdrawals'), async (req: AuthenticatedRequest, res) => {
   try {
     const body = sanitizeInput(req.body || {});
     const schema = z.object({
@@ -651,7 +689,7 @@ router.post('/withdrawals/:id/approve', async (req: AuthenticatedRequest, res) =
   }
 });
 
-router.post('/withdrawals/:id/reject', async (req: AuthenticatedRequest, res) => {
+router.post('/withdrawals/:id/reject', requirePermission('withdrawals'), async (req: AuthenticatedRequest, res) => {
   try {
     const body = sanitizeInput(req.body || {});
     const schema = z.object({
@@ -684,7 +722,7 @@ router.post('/withdrawals/:id/reject', async (req: AuthenticatedRequest, res) =>
 });
 
 // Admin Student Gift Claim Queue & Dispatch Control
-router.get('/gift-claims', async (_req, res) => {
+router.get('/gift-claims', requirePermission('referrals'), async (_req, res) => {
   try {
     const giftClaims = await listAllGiftClaims();
     res.json({ giftClaims });
@@ -693,7 +731,7 @@ router.get('/gift-claims', async (_req, res) => {
   }
 });
 
-router.post('/gift-claims/:id/approve', async (req: AuthenticatedRequest, res) => {
+router.post('/gift-claims/:id/approve', requirePermission('referrals'), async (req: AuthenticatedRequest, res) => {
   try {
     const body = sanitizeInput(req.body || {});
     const schema = z.object({
@@ -727,7 +765,7 @@ router.post('/gift-claims/:id/approve', async (req: AuthenticatedRequest, res) =
   }
 });
 
-router.post('/gift-claims/:id/reject', async (req: AuthenticatedRequest, res) => {
+router.post('/gift-claims/:id/reject', requirePermission('referrals'), async (req: AuthenticatedRequest, res) => {
   try {
     const body = sanitizeInput(req.body || {});
     const schema = z.object({
@@ -783,7 +821,7 @@ function formatIstParts(iso?: string): { dateIst: string; timeIst: string } {
   };
 }
 
-router.get('/reports/transactions', async (req, res) => {
+router.get('/reports/transactions', requirePermission('reports'), async (req, res) => {
   try {
     const fromDate =
       typeof req.query.from === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.from)
@@ -1067,7 +1105,7 @@ const adminAlertSchema = z.object({
   isActive: z.boolean().default(true),
 });
 
-router.get('/scholarship-alerts', async (_req, res) => {
+router.get('/scholarship-alerts', requirePermission('studyhub'), async (_req, res) => {
   try {
     const rows = await pgDb
       .select()
@@ -1084,7 +1122,7 @@ router.get('/scholarship-alerts', async (_req, res) => {
   }
 });
 
-router.post('/scholarship-alerts', async (req, res) => {
+router.post('/scholarship-alerts', requirePermission('studyhub'), async (req, res) => {
   try {
     const body = sanitizeInput(req.body);
     const parsed = adminAlertSchema.safeParse(body);
@@ -1104,7 +1142,7 @@ router.post('/scholarship-alerts', async (req, res) => {
   }
 });
 
-router.patch('/scholarship-alerts/:id', async (req, res) => {
+router.patch('/scholarship-alerts/:id', requirePermission('studyhub'), async (req, res) => {
   try {
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id <= 0) {
@@ -1132,7 +1170,7 @@ router.patch('/scholarship-alerts/:id', async (req, res) => {
   }
 });
 
-router.delete('/scholarship-alerts/:id', async (req, res) => {
+router.delete('/scholarship-alerts/:id', requirePermission('studyhub'), async (req, res) => {
   try {
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id <= 0) {
@@ -1153,7 +1191,7 @@ router.delete('/scholarship-alerts/:id', async (req, res) => {
   }
 });
 
-router.get('/school-batches', async (_req, res) => {
+router.get('/school-batches', requirePermission('studyhub'), async (_req, res) => {
   try {
     const [batches, members] = await Promise.all([
       pgDb.select().from(schoolBatches).orderBy(desc(schoolBatches.id)),
@@ -1175,7 +1213,7 @@ router.get('/school-batches', async (_req, res) => {
   }
 });
 
-router.get('/promoters', async (_req, res) => {
+router.get('/promoters', requirePermission('promoters'), async (_req, res) => {
   try {
     const list = await db.promoters.listAll();
     res.json({ promoters: list });
@@ -1184,7 +1222,7 @@ router.get('/promoters', async (_req, res) => {
   }
 });
 
-router.post('/promoters', async (req: AuthenticatedRequest, res) => {
+router.post('/promoters', requirePermission('promoters'), async (req: AuthenticatedRequest, res) => {
   try {
     const body = sanitizeInput(req.body || {});
     const schema = z.object({
@@ -1229,7 +1267,7 @@ router.post('/promoters', async (req: AuthenticatedRequest, res) => {
   }
 });
 
-router.patch('/promoters/:id', async (req, res) => {
+router.patch('/promoters/:id', requirePermission('promoters'), async (req, res) => {
   try {
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id <= 0) {
@@ -1257,7 +1295,7 @@ router.patch('/promoters/:id', async (req, res) => {
   }
 });
 
-router.delete('/promoters/:id', async (req, res) => {
+router.delete('/promoters/:id', requirePermission('promoters'), async (req, res) => {
   try {
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id <= 0) {
@@ -1276,7 +1314,7 @@ router.delete('/promoters/:id', async (req, res) => {
   }
 });
 
-router.get('/leaderboards', async (req, res) => {
+router.get('/leaderboards', requirePermission('leaderboards'), async (req, res) => {
   try {
     const [allContests, allUsers] = await Promise.all([
       db.contests.findAll(),
@@ -1387,6 +1425,129 @@ router.get('/leaderboards', async (req, res) => {
     });
   } catch {
     res.status(500).json({ error: 'Failed to load admin leaderboards' });
+  }
+});
+
+// Super-Admin Only: Role-Based Sub-Admin Management
+router.get('/sub-admins', requireSuperAdmin, async (_req, res) => {
+  try {
+    const list = await db.subAdmins.listAll();
+    res.json({ subAdmins: list });
+  } catch {
+    res.status(500).json({ error: 'Failed to load sub-admins' });
+  }
+});
+
+router.post('/sub-admins', requireSuperAdmin, async (req: AuthenticatedRequest, res) => {
+  try {
+    const body = sanitizeInput(req.body || {});
+    const schema = z.object({
+      name: z.string().trim().min(2, 'Name must be at least 2 characters').max(80),
+      email: z.string().trim().email('Valid email address is required').max(120),
+      passcode: z.string().min(6, 'Passcode must be at least 6 characters').max(100),
+      roleLabel: z.string().trim().min(2, 'Role label is required').max(60),
+      permissions: z.array(z.string()).min(1, 'Select at least 1 permission'),
+    });
+    const parsed = schema.safeParse(body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid sub-admin details' });
+      return;
+    }
+
+    const cleanPerms = sanitizeAdminPermissions(parsed.data.permissions);
+    if (cleanPerms.length === 0) {
+      res.status(400).json({ error: 'Select at least one valid permission' });
+      return;
+    }
+
+    const email = parsed.data.email.toLowerCase();
+    const existing = await db.subAdmins.findByEmail(email);
+    if (existing) {
+      res.status(409).json({ error: 'A sub-admin with this email already exists' });
+      return;
+    }
+
+    const passcodeHash = await bcrypt.hash(parsed.data.passcode, 10);
+    const subAdmin = await db.subAdmins.create({
+      name: parsed.data.name,
+      email,
+      passcodeHash,
+      roleLabel: parsed.data.roleLabel,
+      permissions: cleanPerms,
+      addedBy: req.user?.email || 'super_admin',
+    });
+    const list = await db.subAdmins.listAll();
+    res.status(201).json({ subAdmin, subAdmins: list });
+  } catch {
+    res.status(500).json({ error: 'Failed to create sub-admin' });
+  }
+});
+
+router.patch('/sub-admins/:id', requireSuperAdmin, async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({ error: 'Invalid sub-admin ID' });
+      return;
+    }
+    const body = sanitizeInput(req.body || {});
+    const schema = z.object({
+      name: z.string().trim().min(2).max(80).optional(),
+      roleLabel: z.string().trim().min(2).max(60).optional(),
+      permissions: z.array(z.string()).min(1).optional(),
+      isActive: z.boolean().optional(),
+      newPasscode: z.string().min(6).max(100).optional(),
+    });
+    const parsed = schema.safeParse(body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid update payload' });
+      return;
+    }
+
+    const patch: Parameters<typeof db.subAdmins.update>[1] = {};
+    if (parsed.data.name !== undefined) patch.name = parsed.data.name;
+    if (parsed.data.roleLabel !== undefined) patch.roleLabel = parsed.data.roleLabel;
+    if (parsed.data.isActive !== undefined) patch.isActive = parsed.data.isActive;
+    if (parsed.data.permissions !== undefined) {
+      const cleanPerms = sanitizeAdminPermissions(parsed.data.permissions);
+      if (cleanPerms.length === 0) {
+        res.status(400).json({ error: 'Select at least one valid permission' });
+        return;
+      }
+      patch.permissions = cleanPerms;
+    }
+    if (parsed.data.newPasscode) {
+      patch.passcodeHash = await bcrypt.hash(parsed.data.newPasscode, 10);
+    }
+
+    const updated = await db.subAdmins.update(id, patch);
+    if (!updated) {
+      res.status(404).json({ error: 'Sub-admin not found' });
+      return;
+    }
+    const list = await db.subAdmins.listAll();
+    res.json({ subAdmin: updated, subAdmins: list });
+  } catch {
+    res.status(500).json({ error: 'Failed to update sub-admin' });
+  }
+});
+
+router.delete('/sub-admins/:id', requireSuperAdmin, async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({ error: 'Invalid sub-admin ID' });
+      return;
+    }
+    const deleted = await db.subAdmins.delete(id);
+    if (!deleted) {
+      res.status(404).json({ error: 'Sub-admin not found' });
+      return;
+    }
+    const list = await db.subAdmins.listAll();
+    res.json({ deleted: true, subAdmins: list });
+  } catch {
+    res.status(500).json({ error: 'Failed to delete sub-admin' });
   }
 });
 
