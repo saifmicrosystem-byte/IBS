@@ -778,6 +778,48 @@ export interface PromoterRecord {
   matchedUserPhone?: string;
 }
 
+export interface AdminLeaderboardLevelSummary {
+  level: number;
+  batchSize: number;
+  totalParticipants: number;
+  totalBatches: number;
+  completedBatches: number;
+  activeBatchNumber: number;
+  activeBatchFilledCount: number;
+}
+
+export interface AdminContestLeaderboardSummary {
+  contest: {
+    _id: string;
+    title: string;
+    subtitle: string;
+    subject: string;
+    entryFeeInr: number;
+    prizePoolInr: number;
+    questionCount: number;
+    durationMinutes: number;
+    status: ContestStatus;
+    startsAt: string;
+    liveExamAt: string | null;
+    liveExamNotice: string;
+  };
+  totalAllLevels: number;
+  levels: AdminLeaderboardLevelSummary[];
+}
+
+export interface AdminLeaderboardEntry extends BatchLeaderboardEntry {
+  userEmail?: string;
+  userPhone?: string;
+  userState?: string;
+}
+
+export interface AdminLeaderboardsResponse {
+  contests: AdminContestLeaderboardSummary[];
+  selected: (Omit<ContestBatchLeaderboardResponse, 'entries'> & {
+    entries: AdminLeaderboardEntry[];
+  }) | null;
+}
+
 export type AppView =
   | 'overview'
   | 'practice'

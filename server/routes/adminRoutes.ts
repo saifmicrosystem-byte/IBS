@@ -25,6 +25,11 @@ import {
   settleMonthlyIncomeShare,
   updateReferralSettings,
 } from '../services/referralService.js';
+import {
+  buildContestBatchLeaderboardPayload,
+  getBatchSizeForLevel,
+  reconcileContestBatchesAndQualifiers,
+} from '../services/batchLeaderboardService.js';
 
 const router = Router();
 
@@ -1268,6 +1273,120 @@ router.delete('/promoters/:id', async (req, res) => {
     res.json({ deleted: true, promoters: list });
   } catch {
     res.status(500).json({ error: 'Failed to delete promoter' });
+  }
+});
+
+router.get('/leaderboards', async (req, res) => {
+  try {
+    const [allContests, allUsers] = await Promise.all([
+      db.contests.findAll(),
+      db.users.listAll(),
+    ]);
+    const sortedContests = [...allContests].sort((a, b) => a.entryFeeInr - b.entryFeeInr);
+    const userById = new Map(allUsers.map((u) => [u._id, u]));
+
+    const contestSummaries = await Promise.all(
+      sortedContests.map(async (c) => {
+        const levels = await Promise.all(
+          [1, 2, 3, 4].map(async (lvl) => {
+            const paid = await reconcileContestBatchesAndQualifiers(c._id, lvl);
+            const batchSize = getBatchSizeForLevel(lvl);
+            const totalParticipants = paid.length;
+            const totalBatches = Math.max(1, Math.ceil(totalParticipants / batchSize));
+            const completedBatches = Math.floor(totalParticipants / batchSize);
+            const activeBatchFilledCount =
+              totalParticipants === 0
+                ? 0
+                : totalParticipants % batchSize === 0
+                ? batchSize
+                : totalParticipants % batchSize;
+
+            return {
+              level: lvl,
+              batchSize,
+              totalParticipants,
+              totalBatches,
+              completedBatches,
+              activeBatchNumber: totalBatches,
+              activeBatchFilledCount,
+            };
+          })
+        );
+
+        const totalAllLevels = levels.reduce((sum, item) => sum + item.totalParticipants, 0);
+        return {
+          contest: {
+            _id: c._id,
+            title: c.title,
+            subtitle: c.subtitle,
+            subject: c.subject,
+            entryFeeInr: c.entryFeeInr,
+            prizePoolInr: c.prizePoolInr,
+            questionCount: c.questionCount,
+            durationMinutes: c.durationMinutes,
+            status: c.status,
+            startsAt: c.startsAt,
+            liveExamAt: c.liveExamAt ?? null,
+            liveExamNotice: c.liveExamNotice ?? '',
+          },
+          totalAllLevels,
+          levels,
+        };
+      })
+    );
+
+    const requestedContestId =
+      typeof req.query.contestId === 'string' && req.query.contestId.trim()
+        ? req.query.contestId.trim()
+        : sortedContests[0]?._id || '';
+    const requestedLevelRaw =
+      typeof req.query.level === 'string' ? parseInt(req.query.level, 10) : 1;
+    const requestedLevel =
+      Number.isFinite(requestedLevelRaw) && requestedLevelRaw >= 1 && requestedLevelRaw <= 4
+        ? requestedLevelRaw
+        : 1;
+    const requestedBatchRaw =
+      typeof req.query.batch === 'string' ? parseInt(req.query.batch, 10) : undefined;
+    const requestedBatch =
+      requestedBatchRaw && Number.isFinite(requestedBatchRaw) && requestedBatchRaw >= 1
+        ? requestedBatchRaw
+        : undefined;
+
+    const activeContest =
+      sortedContests.find((c) => c._id === requestedContestId) ?? sortedContests[0] ?? null;
+
+    let selected: Record<string, unknown> | null = null;
+    if (activeContest) {
+      const payload = await buildContestBatchLeaderboardPayload({
+        contest: activeContest,
+        level: requestedLevel,
+        requestedBatch,
+      });
+
+      const rankedEntries = [...payload.entries]
+        .sort((a, b) => a.rank - b.rank || a.slotNumber - b.slotNumber)
+        .map((entry) => {
+          const u = userById.get(entry.userId);
+          return {
+            ...entry,
+            userEmail: u?.email || '',
+            userPhone: u?.phone || '',
+            userState: u?.state || '',
+          };
+        });
+
+      selected = {
+        ...payload,
+        entries: rankedEntries,
+      };
+    }
+
+    res.json({
+      contests: contestSummaries,
+      selected,
+    });
+  } catch {
+    res.status(500).json({ error: 'Failed to load admin leaderboards' });
   }
 });
 

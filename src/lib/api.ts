@@ -1,5 +1,6 @@
 import type { LangCode } from './i18n';
 import type {
+  AdminLeaderboardsResponse,
   AdminReferralOverviewData,
   AdminTransactionReportData,
   AdmitCardData,
@@ -670,6 +671,16 @@ export const api = {
         {
           method: 'DELETE',
         }
+      );
+    },
+    leaderboards(params?: { contestId?: string; level?: number; batch?: number }) {
+      const qs = new URLSearchParams();
+      if (params?.contestId) qs.set('contestId', params.contestId);
+      if (params?.level && params.level >= 1) qs.set('level', String(params.level));
+      if (params?.batch && params.batch >= 1) qs.set('batch', String(params.batch));
+      const query = qs.toString();
+      return adminRequest<AdminLeaderboardsResponse>(
+        `/api/admin/leaderboards${query ? `?${query}` : ''}`
       );
     },
   },

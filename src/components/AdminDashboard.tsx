@@ -13,14 +13,17 @@ import {
   Package,
   Plus,
   QrCode,
+  RefreshCw,
   School,
   Search,
   Shield,
   Sparkles,
   Ticket,
   Trash2,
+  Trophy,
   Truck,
   Upload,
+  Users,
   Volume2,
   XCircle,
 } from 'lucide-react';
@@ -28,6 +31,7 @@ import { api, setAdminToken } from '../lib/api';
 import { LANG_LABELS, type LangCode } from '../lib/i18n';
 import { getReferralLevelTitle } from '../lib/referralLevels';
 import type {
+  AdminLeaderboardsResponse,
   AdminReferralOverviewData,
   AdminTransactionReportData,
   Contest,
@@ -76,7 +80,7 @@ export function AdminDashboard({
   const [authError, setAuthError] = useState('');
   const [authLoading, setAuthLoading] = useState(false);
 
-  const [tab, setTab] = useState<'questions' | 'contests' | 'payments' | 'referrals' | 'promoters' | 'reports' | 'studyhub' | 'overview'>('questions');
+  const [tab, setTab] = useState<'questions' | 'contests' | 'leaderboards' | 'payments' | 'referrals' | 'promoters' | 'reports' | 'studyhub' | 'overview'>('questions');
   const [overview, setOverview] = useState<{
     metrics: {
       totalQuestions: number;
@@ -208,6 +212,13 @@ export function AdminDashboard({
   const [promoLabel, setPromoLabel] = useState('');
   const [savingPromo, setSavingPromo] = useState(false);
 
+  const [lbData, setLbData] = useState<AdminLeaderboardsResponse | null>(null);
+  const [lbContestId, setLbContestId] = useState('');
+  const [lbLevel, setLbLevel] = useState(1);
+  const [lbBatch, setLbBatch] = useState<number | undefined>(undefined);
+  const [lbSearch, setLbSearch] = useState('');
+  const [lbLoading, setLbLoading] = useState(false);
+
   const isAdmin = user?.role === 'admin';
 
   useEffect(() => {
@@ -308,6 +319,26 @@ export function AdminDashboard({
     }
   }, [isAdmin, reportFrom, reportTo, reportPkg, reportStatus, reportIncludeFree]);
 
+  const loadAdminLeaderboards = useCallback(async () => {
+    if (!isAdmin) return;
+    setLbLoading(true);
+    try {
+      const res = await api.admin.leaderboards({
+        contestId: lbContestId || undefined,
+        level: lbLevel,
+        batch: lbBatch,
+      });
+      setLbData(res);
+      if (!lbContestId && res.contests.length > 0) {
+        setLbContestId(res.contests[0].contest._id);
+      }
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to load leaderboards');
+    } finally {
+      setLbLoading(false);
+    }
+  }, [isAdmin, lbContestId, lbLevel, lbBatch]);
+
   useEffect(() => {
     void loadAdminData();
   }, [loadAdminData]);
@@ -315,6 +346,10 @@ export function AdminDashboard({
   useEffect(() => {
     void loadTransactionReport();
   }, [loadTransactionReport]);
+
+  useEffect(() => {
+    void loadAdminLeaderboards();
+  }, [loadAdminLeaderboards]);
 
   async function handleAdminAuth(e: FormEvent) {
     e.preventDefault();
@@ -479,7 +514,7 @@ export function AdminDashboard({
         liveExamNotice: draft.liveExamNotice.trim(),
       });
       setActionMsg('Live Exam Date, Time & Account Alert Message updated for all users.');
-      await loadAdminData();
+      await Promise.all([loadAdminData(), loadAdminLeaderboards()]);
       onDataChanged();
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Failed to save schedule');
@@ -1173,6 +1208,14 @@ export function AdminDashboard({
                 { id: 'questions', label: 'Questions & Answers' },
                 { id: 'contests', label: 'Contests' },
                 {
+                  id: 'leaderboards',
+                  label: (() => {
+                    const totalLb =
+                      lbData?.contests.reduce((sum, item) => sum + item.totalAllLevels, 0) ?? 0;
+                    return totalLb > 0 ? `🏆 Leaderboards (${totalLb})` : '🏆 Leaderboards';
+                  })(),
+                },
+                {
                   id: 'referrals',
                   label: (() => {
                     const pendingGifts = referralOverview?.metrics.pendingGiftClaimsCount ?? 0;
@@ -1624,6 +1667,532 @@ export function AdminDashboard({
           </div>
         </div>
       )}
+
+      {tab === 'leaderboards' && (() => {
+        const summaries = lbData?.contests ?? [];
+        const selectedPayload = lbData?.selected ?? null;
+        const activeSummary =
+          summaries.find((s) => s.contest._id === (lbContestId || selectedPayload?.contest._id)) ??
+          summaries[0] ??
+          null;
+        const activeContestObj =
+          contests.find((c) => c._id === activeSummary?.contest._id) ?? null;
+
+        const activeSched = activeSummary
+          ? scheduleDraftById[activeSummary.contest._id] ?? {
+              liveExamAt: '',
+              liveExamNotice: activeSummary.contest.liveExamNotice || '',
+            }
+          : { liveExamAt: '', liveExamNotice: '' };
+
+        const queryText = lbSearch.trim().toLowerCase();
+        const rawEntries = selectedPayload?.entries ?? [];
+        const filteredEntries = queryText
+          ? rawEntries.filter(
+              (row) =>
+                row.userName.toLowerCase().includes(queryText) ||
+                (row.userEmail || '').toLowerCase().includes(queryText) ||
+                (row.userPhone || '').toLowerCase().includes(queryText) ||
+                (row.userState || '').toLowerCase().includes(queryText) ||
+                row.institution.toLowerCase().includes(queryText)
+            )
+          : rawEntries;
+
+        const formatIstDateTime = (iso: string | null | undefined) => {
+          if (!iso) return 'Not Scheduled Yet';
+          const d = new Date(iso);
+          if (Number.isNaN(d.getTime())) return 'Not Scheduled Yet';
+          return (
+            new Intl.DateTimeFormat('en-IN', {
+              timeZone: 'Asia/Kolkata',
+              day: '2-digit',
+              month: 'short',
+              year: 'numeric',
+              hour: '2-digit',
+              minute: '2-digit',
+              hour12: true,
+            }).format(d) + ' IST'
+          );
+        };
+
+        const formatMsShort = (ms: number, fallbackSec?: number) => {
+          const sec = ms > 0 ? ms / 1000 : Math.max(0, fallbackSec ?? 0);
+          const m = Math.floor(sec / 60);
+          const rem = sec - m * 60;
+          return `${m}:${rem < 10 ? '0' : ''}${rem.toFixed(2)}`;
+        };
+
+        const exportLeaderboardCsv = () => {
+          if (!selectedPayload || filteredEntries.length === 0) return;
+          const headers = [
+            'Contest',
+            'Entry Fee (INR)',
+            'Level',
+            'Batch #',
+            'Rank',
+            'Slot #',
+            'Student Name',
+            'Email',
+            'Mobile',
+            'State',
+            'Score',
+            'Max Score',
+            'Correct',
+            'Total Questions',
+            'Accuracy (%)',
+            'Time (mm:ss.ms)',
+            'Status',
+            'Prize (INR)',
+            'Submitted (IST)',
+          ];
+          const rows = filteredEntries.map((row) => [
+            selectedPayload.contest.title,
+            selectedPayload.contest.entryFeeInr,
+            `L${selectedPayload.level}`,
+            selectedPayload.batchNumber,
+            row.rank,
+            row.slotNumber,
+            row.userName,
+            row.userEmail || '',
+            row.userPhone || '',
+            row.userState || '',
+            row.score,
+            row.maxScore,
+            row.correctCount,
+            row.totalQuestions,
+            row.accuracy,
+            formatMsShort(row.timeTakenMs, row.timeTakenSec),
+            selectedPayload.isFinalLevel
+              ? selectedPayload.batchComplete && row.rank <= 10
+                ? `Finalist Rank #${row.rank}`
+                : 'In Finale'
+              : row.qualifiedNextLevel
+              ? `Winner -> L${selectedPayload.level + 1}`
+              : row.isProvisionalTopTen
+              ? 'Top 10'
+              : selectedPayload.batchComplete
+              ? 'Not Advancing'
+              : 'In Race',
+            row.scholarshipAwardInr || 0,
+            row.submittedAt ? formatIstDateTime(row.submittedAt) : '',
+          ]);
+          const feeTag = selectedPayload.contest.entryFeeInr;
+          triggerCsvDownload(
+            `IBS_Leaderboard_Rs${feeTag}_L${selectedPayload.level}_Batch${selectedPayload.batchNumber}.csv`,
+            headers,
+            rows
+          );
+        };
+
+        return (
+          <div className="space-y-4">
+            {/* 1. Three-Contest Overview & Count Selector Cards */}
+            <div className="stage-card p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="stage-heading font-display text-lg font-black inline-flex items-center gap-2">
+                    <Trophy className="w-5 h-5 text-[#ffd45a]" />
+                    All Contests Leaderboard &amp; Participant Counts
+                  </h2>
+                  <p className="text-xs text-[#b9c3ff]">
+                    Select any contest (₹30, ₹50, ₹100) to inspect Level 1–4 counts, batch rankings, and schedule its next exam date.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void loadAdminLeaderboards()}
+                  disabled={lbLoading}
+                  className="stage-btn min-h-[38px] px-3.5 py-1.5 text-xs inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-60"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 text-[#ffd45a] ${lbLoading ? 'animate-spin' : ''}`} />
+                  {lbLoading ? 'Refreshing...' : 'Refresh Counts'}
+                </button>
+              </div>
+
+              {summaries.length === 0 ? (
+                <div className="stage-subcard p-6 text-center text-xs text-[#b9c3ff]">
+                  {lbLoading ? 'Loading contests and leaderboard counts...' : 'No contests configured yet.'}
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  {summaries.map((item) => {
+                    const isSelected = activeSummary?.contest._id === item.contest._id;
+                    const l1 = item.levels.find((l) => l.level === 1);
+                    return (
+                      <div
+                        key={item.contest._id}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => {
+                          setLbContestId(item.contest._id);
+                          setLbLevel(1);
+                          setLbBatch(undefined);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setLbContestId(item.contest._id);
+                            setLbLevel(1);
+                            setLbBatch(undefined);
+                          }
+                        }}
+                        className={`rounded-2xl p-4 text-left transition-colors cursor-pointer border space-y-3 ${
+                          isSelected
+                            ? 'bg-[#0e1e7a] border-[#ffd45a] ring-1 ring-[#ffd45a]/60'
+                            : 'bg-[#070f4e]/85 border-white/15 hover:border-[#7eb8ff]/60'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="text-[11px] font-mono text-[#ffd45a] tabular-nums">
+                              ₹{item.contest.entryFeeInr} Contest · {item.contest.status.toUpperCase()}
+                            </p>
+                            <h3 className="font-display text-sm font-bold text-white truncate mt-0.5">
+                              {item.contest.title}
+                            </h3>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <p className="font-mono text-xl font-black text-[#4ade80] tabular-nums leading-none">
+                              {item.totalAllLevels}
+                            </p>
+                            <p className="text-[10px] text-[#b9c3ff] mt-0.5">Total Entries</p>
+                          </div>
+                        </div>
+
+                        {/* L1 - L4 Participant Counts */}
+                        <div className="grid grid-cols-4 gap-1.5 pt-2 border-t border-white/10">
+                          {item.levels.map((lvlItem) => {
+                            const activeCell = isSelected && lbLevel === lvlItem.level;
+                            return (
+                              <button
+                                key={lvlItem.level}
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setLbContestId(item.contest._id);
+                                  setLbLevel(lvlItem.level);
+                                  setLbBatch(undefined);
+                                }}
+                                className={`rounded-lg px-2 py-1.5 text-center border transition-colors ${
+                                  activeCell
+                                    ? 'bg-[#ffd45a] border-[#fff3b0] text-[#241300]'
+                                    : 'bg-black/25 border-white/10 text-white hover:border-[#7eb8ff]/60'
+                                }`}
+                              >
+                                <p className="text-[10px] font-bold">L{lvlItem.level}</p>
+                                <p className="font-mono text-xs font-black tabular-nums">
+                                  {lvlItem.totalParticipants}
+                                </p>
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        <div className="pt-1 text-[11px] text-[#cbd5ff] flex flex-wrap items-center justify-between gap-1">
+                          <span className="font-mono tabular-nums">
+                            Batch #{l1?.activeBatchNumber ?? 1}: {l1?.activeBatchFilledCount ?? 0}/{l1?.batchSize ?? 100}
+                          </span>
+                          <span className="truncate text-[#ffd45a]">
+                            {item.contest.liveExamAt
+                              ? formatIstDateTime(item.contest.liveExamAt)
+                              : 'Next date not set'}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* 2. Next Exam Date & Time Scheduler for Selected Contest */}
+            {activeSummary && (
+              <div className="stage-card p-5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-[11px] font-mono text-[#ffd45a]">
+                      SCHEDULE NEXT EXAM · ₹{activeSummary.contest.entryFeeInr} CONTEST
+                    </p>
+                    <h3 className="font-display text-base font-bold text-white">
+                      {activeSummary.contest.title}
+                    </h3>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs text-[#93c5fd] font-mono">
+                      Current: {formatIstDateTime(activeSummary.contest.liveExamAt)}
+                    </span>
+                    {activeContestObj && (
+                      <button
+                        type="button"
+                        onClick={() => void toggleContestStatus(activeContestObj).then(() => loadAdminLeaderboards())}
+                        className="stage-btn min-h-[36px] px-3 py-1 text-xs whitespace-nowrap"
+                      >
+                        Set {activeContestObj.status === 'live' ? 'Upcoming' : 'Live'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="pt-2.5 border-t border-white/10 grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
+                  <div className="sm:col-span-4 space-y-1">
+                    <label className="text-[11px] font-bold text-[#ffd45a] inline-flex items-center gap-1">
+                      <Calendar className="w-3.5 h-3.5" />
+                      Next Exam Date &amp; Time (IST)
+                    </label>
+                    <input
+                      type="datetime-local"
+                      value={activeSched.liveExamAt}
+                      onChange={(e) =>
+                        setScheduleDraftById((prev) => ({
+                          ...prev,
+                          [activeSummary.contest._id]: {
+                            ...activeSched,
+                            liveExamAt: e.target.value,
+                          },
+                        }))
+                      }
+                      className="stage-input w-full px-3 py-2 text-xs font-mono"
+                    />
+                  </div>
+                  <div className="sm:col-span-6 space-y-1">
+                    <label className="text-[11px] font-bold text-[#93c5fd] block">
+                      Schedule Alert Message (Shown in User Account &amp; Admit Card)
+                    </label>
+                    <input
+                      type="text"
+                      value={activeSched.liveExamNotice}
+                      onChange={(e) =>
+                        setScheduleDraftById((prev) => ({
+                          ...prev,
+                          [activeSummary.contest._id]: {
+                            ...activeSched,
+                            liveExamNotice: e.target.value,
+                          },
+                        }))
+                      }
+                      placeholder="e.g. Level 2 Live Exam on 15 Dec at 8:00 PM IST..."
+                      className="stage-input w-full px-3 py-2 text-xs"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <button
+                      type="button"
+                      disabled={savingScheduleId === activeSummary.contest._id}
+                      onClick={() => void saveContestSchedule(activeSummary.contest._id)}
+                      className="stage-btn-gold w-full min-h-[38px] px-3 py-2 text-xs font-bold whitespace-nowrap disabled:opacity-60"
+                    >
+                      {savingScheduleId === activeSummary.contest._id ? 'Saving...' : 'Save Exam Date'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* 3. Level & Batch Leaderboard Standings Table */}
+            {activeSummary && (
+              <div className="stage-card p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {[1, 2, 3, 4].map((lvl) => {
+                      const lvlStats = activeSummary.levels.find((l) => l.level === lvl);
+                      const count = lvlStats?.totalParticipants ?? 0;
+                      const lbl =
+                        lvl === 1
+                          ? `L1 · 100→1 (${count})`
+                          : lvl >= 4
+                          ? `L4 · Finale (${count})`
+                          : `L${lvl} · 10→1 (${count})`;
+                      return (
+                        <button
+                          key={lvl}
+                          type="button"
+                          onClick={() => {
+                            setLbLevel(lvl);
+                            setLbBatch(undefined);
+                          }}
+                          className={`min-h-[36px] px-3 py-1 rounded-full text-xs font-bold border whitespace-nowrap transition-colors ${
+                            lbLevel === lvl
+                              ? 'bg-[#1faa59] border-[#5dffa0] text-white'
+                              : 'bg-[#0c1a72] border-[#3d6bff] text-[#dbe4ff] hover:border-[#7eb8ff]'
+                          }`}
+                        >
+                          {lbl}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="relative">
+                      <Search className="w-3.5 h-3.5 text-[#93c5fd] absolute left-2.5 top-2.5" />
+                      <input
+                        type="text"
+                        value={lbSearch}
+                        onChange={(e) => setLbSearch(e.target.value)}
+                        placeholder="Search name, email, mobile..."
+                        className="stage-input min-h-[36px] pl-8 pr-3 py-1.5 text-xs w-52 sm:w-60"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={exportLeaderboardCsv}
+                      disabled={filteredEntries.length === 0}
+                      className="stage-btn min-h-[36px] px-3 py-1.5 text-xs inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50"
+                    >
+                      <Download className="w-3.5 h-3.5 text-[#ffd45a]" />
+                      Export CSV
+                    </button>
+                  </div>
+                </div>
+
+                {/* Batch Switcher when multiple batches exist */}
+                {selectedPayload && selectedPayload.batchSummaries.length > 1 && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {selectedPayload.batchSummaries.map((b) => (
+                      <button
+                        key={b.batchNumber}
+                        type="button"
+                        onClick={() => setLbBatch(b.batchNumber)}
+                        className={`min-h-[34px] px-3 py-1 rounded-full text-xs font-bold border whitespace-nowrap ${
+                          selectedPayload.batchNumber === b.batchNumber
+                            ? 'bg-[#ffd34d] border-[#fff3b0] text-[#241300]'
+                            : 'bg-[#0c1a72] border-[#3d6bff] text-[#dbe4ff]'
+                        }`}
+                      >
+                        Batch #{b.batchNumber} ({b.filledCount}/{selectedPayload.batchSize}
+                        {b.isComplete ? ' ✔' : ''})
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {selectedPayload && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#cbd5ff] border-b border-white/10 pb-2.5">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Users className="w-3.5 h-3.5 text-[#ffd45a]" />
+                      <span>
+                        <strong className="text-white">
+                          Level {selectedPayload.level} · Batch #{selectedPayload.batchNumber}
+                        </strong>{' '}
+                        ·{' '}
+                        <span className="font-mono tabular-nums text-[#ffd45a]">
+                          {selectedPayload.filledCount}/{selectedPayload.batchSize}
+                        </span>{' '}
+                        slots filled ·{' '}
+                        {selectedPayload.batchComplete
+                          ? 'Batch Complete'
+                          : `${selectedPayload.batchSize - selectedPayload.filledCount} slots open`}
+                      </span>
+                    </span>
+                    <span className="font-mono tabular-nums text-[#93c5fd]">
+                      Total Paid/Promoter Entries in Level {selectedPayload.level}:{' '}
+                      <strong className="text-white">{selectedPayload.totalPaidParticipants}</strong>
+                    </span>
+                  </div>
+                )}
+
+                {lbLoading && !selectedPayload ? (
+                  <div className="py-10 text-center text-xs text-[#b9c3ff]">
+                    Loading leaderboard standings...
+                  </div>
+                ) : filteredEntries.length === 0 ? (
+                  <div className="stage-subcard py-10 px-4 text-center space-y-1.5">
+                    <p className="text-sm font-bold text-white">
+                      {rawEntries.length === 0
+                        ? `No participants in Level ${selectedPayload?.level ?? lbLevel} Batch #${selectedPayload?.batchNumber ?? 1} yet.`
+                        : 'No participants match your search query.'}
+                    </p>
+                    <p className="text-xs text-[#93c5fd]">
+                      {rawEntries.length === 0
+                        ? 'As soon as paid or promoter students complete this exam level, their scores, ranks, and timestamps appear here automatically.'
+                        : 'Clear or adjust the search box to see all ranked entries.'}
+                    </p>
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="border-b border-white/15 text-[#93c5fd] text-[11px]">
+                          <th className="py-2.5 px-2.5 font-bold">Rank</th>
+                          <th className="py-2.5 px-2.5 font-bold">Slot</th>
+                          <th className="py-2.5 px-2.5 font-bold">Student Details</th>
+                          <th className="py-2.5 px-2.5 font-bold text-right">Score</th>
+                          <th className="py-2.5 px-2.5 font-bold text-right">Time</th>
+                          <th className="py-2.5 px-2.5 font-bold">Qualification</th>
+                          <th className="py-2.5 px-2.5 font-bold text-right">Submitted (IST)</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-white/10">
+                        {filteredEntries.map((row) => {
+                          const isTop = row.rank === 1;
+                          return (
+                            <tr
+                              key={row.attemptId}
+                              className={`hover:bg-white/5 transition-colors ${
+                                isTop ? 'bg-[#14532d]/30' : ''
+                              }`}
+                            >
+                              <td className="py-2.5 px-2.5 font-mono font-black text-sm tabular-nums text-[#ffd45a] whitespace-nowrap">
+                                #{row.rank}
+                              </td>
+                              <td className="py-2.5 px-2.5 font-mono tabular-nums text-[#cbd5ff] whitespace-nowrap">
+                                #{row.slotNumber}
+                              </td>
+                              <td className="py-2.5 px-2.5 min-w-[180px]">
+                                <p className="font-bold text-white truncate">{row.userName}</p>
+                                <p className="text-[11px] text-[#93c5fd] font-mono truncate">
+                                  {[row.userPhone, row.userEmail, row.userState]
+                                    .filter(Boolean)
+                                    .join(' · ') || row.institution}
+                                </p>
+                              </td>
+                              <td className="py-2.5 px-2.5 text-right font-mono tabular-nums whitespace-nowrap">
+                                <span className="font-bold text-white">
+                                  {row.score}/{row.maxScore}
+                                </span>
+                                <span className="block text-[10.5px] text-[#4ade80]">
+                                  {row.correctCount}/{row.totalQuestions} · {row.accuracy}%
+                                </span>
+                              </td>
+                              <td className="py-2.5 px-2.5 text-right font-mono font-bold tabular-nums text-[#ffd45a] whitespace-nowrap">
+                                {formatMsShort(row.timeTakenMs, row.timeTakenSec)}
+                              </td>
+                              <td className="py-2.5 px-2.5 whitespace-nowrap">
+                                {selectedPayload?.isFinalLevel ? (
+                                  selectedPayload.batchComplete && row.scholarshipAwardInr > 0 ? (
+                                    <span className="font-bold text-[#4ade80] font-mono tabular-nums">
+                                      Prize ₹{row.scholarshipAwardInr.toLocaleString('en-IN')}
+                                    </span>
+                                  ) : (
+                                    <span className="text-[#93c5fd]">Rank #{row.rank} Finalist</span>
+                                  )
+                                ) : row.qualifiedNextLevel ? (
+                                  <span className="font-bold text-[#4ade80]">
+                                    Winner → Level {(selectedPayload?.level ?? 1) + 1}
+                                  </span>
+                                ) : row.isProvisionalTopTen ? (
+                                  <span className="text-[#ffd45a] font-semibold">Top 10 Shortlist</span>
+                                ) : selectedPayload?.batchComplete ? (
+                                  <span className="text-[#ff8a98]">Not advancing</span>
+                                ) : (
+                                  <span className="text-[#cbd5ff]">In Race</span>
+                                )}
+                              </td>
+                              <td className="py-2.5 px-2.5 text-right font-mono text-[11px] text-[#cbd5ff] tabular-nums whitespace-nowrap">
+                                {row.submittedAt ? formatIstDateTime(row.submittedAt) : '—'}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {tab === 'payments' && (() => {
         const pendingCount = payments.filter((p) => p.status === 'pending_approval').length;
