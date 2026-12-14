@@ -39,6 +39,11 @@ router.get('/program', async (_req, res) => {
       studentGiftCatalog: settings.studentGiftsEnabled
         ? settings.studentGiftCatalog.filter((g) => g.enabled)
         : [],
+      withdrawalsEnabled: settings.withdrawalsEnabled,
+      minWithdrawalInr: settings.minWithdrawalInr,
+      maxWithdrawalInr: settings.maxWithdrawalInr,
+      withdrawalChargePercent: settings.withdrawalChargePercent,
+      withdrawalNote: settings.withdrawalNote,
     });
   } catch {
     res.status(500).json({ error: 'Failed to load referral program configuration' });
@@ -103,7 +108,7 @@ router.post('/withdraw', requireAuth, async (req: AuthenticatedRequest, res) => 
     const body = sanitizeInput(req.body || {});
     const schema = z
       .object({
-        amountInr: z.number().int().min(50, 'Minimum withdrawal is ₹50').max(100000),
+        amountInr: z.number().int().min(1, 'Enter a valid withdrawal amount').max(500000),
         payoutMethod: z.enum(['upi', 'bank']).default('upi'),
         upiId: z.string().trim().max(100).optional(),
         bankName: z.string().trim().max(80).optional(),

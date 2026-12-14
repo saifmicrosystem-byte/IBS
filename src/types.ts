@@ -439,6 +439,11 @@ export interface ReferralSettingsConfig {
   studentRewardPkg100Inr: number;
   studentGiftsEnabled: boolean;
   studentGiftCatalog: StudentGiftTier[];
+  withdrawalsEnabled: boolean;
+  minWithdrawalInr: number;
+  maxWithdrawalInr: number;
+  withdrawalChargePercent: number;
+  withdrawalNote: string;
 }
 
 export interface ReferralLedgerEntry {
@@ -462,6 +467,9 @@ export interface WithdrawalRequest {
   userName: string;
   userEmail: string;
   amountInr: number;
+  chargePercent?: number;
+  adminChargeInr?: number;
+  netAmountInr?: number;
   payoutMethod: 'upi' | 'bank';
   upiId?: string;
   bankName?: string;
@@ -549,6 +557,11 @@ export interface ReferralDashboardData {
     studentRewardPkg50Inr: number;
     studentRewardPkg100Inr: number;
     studentGiftsEnabled: boolean;
+    withdrawalsEnabled: boolean;
+    minWithdrawalInr: number;
+    maxWithdrawalInr: number;
+    withdrawalChargePercent: number;
+    withdrawalNote: string;
   };
   studentGifts?: StudentGiftTier[];
   giftClaims?: GiftClaimRequest[];

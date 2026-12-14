@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  ArrowDownToLine,
   Award,
   BarChart3,
   BellRing,
@@ -24,6 +25,7 @@ import {
 } from 'lucide-react';
 import { DigitalAdmitCardModal, DigitalCertificateModal } from './CredentialModals';
 import { DownlineTreeExplorer } from './DownlineTreeExplorer';
+import { WalletWithdrawalPanel } from './WalletWithdrawalPanel';
 import refNavProfileImg from '../assets/images/ref_nav_profile.png';
 import refTrophy3Img from '../assets/images/ref_trophy_3.png';
 import refStatRewardsImg from '../assets/images/ref_stat_rewards.png';
@@ -56,6 +58,7 @@ interface AnalyticsPageProps {
   onGoPractice: () => void;
   onOpenRewards: () => void;
   onUnlock100Package?: () => void;
+  onProfileUpdated?: () => void;
   onEnterExamHall?: (contestId: string) => void;
   onViewLeaderboard?: (contestId: string) => void;
   onOpenStudyHub?: () => void;
@@ -108,6 +111,7 @@ export function AnalyticsPage({
   onGoPractice,
   onOpenRewards,
   onUnlock100Package,
+  onProfileUpdated,
   onEnterExamHall,
   onViewLeaderboard,
   onOpenStudyHub,
@@ -118,6 +122,7 @@ export function AnalyticsPage({
   const [referral, setReferral] = useState<ReferralDashboardData | null>(null);
   const [orders, setOrders] = useState<PaymentRecord[]>([]);
   const [activeTab, setActiveTab] = useState<ProfileSectionTab>('income');
+  const [withdrawOpen, setWithdrawOpen] = useState(false);
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [copiedField, setCopiedField] = useState<'code' | 'link' | null>(null);
   const [certAttemptId, setCertAttemptId] = useState<string | null>(null);
@@ -131,6 +136,11 @@ export function AnalyticsPage({
     studentRewardPkg30Inr: number;
     studentRewardPkg50Inr: number;
     studentRewardPkg100Inr: number;
+    withdrawalsEnabled: boolean;
+    minWithdrawalInr: number;
+    maxWithdrawalInr: number;
+    withdrawalChargePercent: number;
+    withdrawalNote: string;
   }>({
     levelPercents: [5, 7, 10],
     sponsorEnabled: true,
@@ -140,6 +150,11 @@ export function AnalyticsPage({
     studentRewardPkg30Inr: 5,
     studentRewardPkg50Inr: 8,
     studentRewardPkg100Inr: 15,
+    withdrawalsEnabled: true,
+    minWithdrawalInr: 50,
+    maxWithdrawalInr: 50000,
+    withdrawalChargePercent: 0,
+    withdrawalNote: '',
   });
   const [loading, setLoading] = useState(false);
 
@@ -170,6 +185,11 @@ export function AnalyticsPage({
           studentRewardPkg30Inr: typeof cfg.studentRewardPkg30Inr === 'number' ? cfg.studentRewardPkg30Inr : 5,
           studentRewardPkg50Inr: typeof cfg.studentRewardPkg50Inr === 'number' ? cfg.studentRewardPkg50Inr : 8,
           studentRewardPkg100Inr: typeof cfg.studentRewardPkg100Inr === 'number' ? cfg.studentRewardPkg100Inr : 15,
+          withdrawalsEnabled: cfg.withdrawalsEnabled !== false,
+          minWithdrawalInr: typeof cfg.minWithdrawalInr === 'number' ? cfg.minWithdrawalInr : 50,
+          maxWithdrawalInr: typeof cfg.maxWithdrawalInr === 'number' ? cfg.maxWithdrawalInr : 50000,
+          withdrawalChargePercent: typeof cfg.withdrawalChargePercent === 'number' ? cfg.withdrawalChargePercent : 0,
+          withdrawalNote: typeof cfg.withdrawalNote === 'string' ? cfg.withdrawalNote : '',
         });
       }
     } catch {
@@ -616,8 +636,8 @@ export function AnalyticsPage({
       </section>
 
       {/* 2. Income & Wallet Spotlight Card (Amber-Gold Reference Package Card) */}
-      <section aria-label="Wallet and Income Summary" className="ibs-ref-card ibs-ref-card-3 p-3.5 sm:p-5 space-y-3">
-        <div className="flex items-center justify-between gap-3">
+      <section id="account-wallet-card" aria-label="Wallet and Income Summary" className="ibs-ref-card ibs-ref-card-3 p-3.5 sm:p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <img
               src={refTrophy3Img}
@@ -636,20 +656,35 @@ export function AnalyticsPage({
               <p className="text-[10.5px] sm:text-xs font-semibold text-[#86efac] tabular-nums mt-0.5">
                 Reward &amp; Bonus Coins: ₹{bonusBalanceInr.toLocaleString('en-IN')} ({checkinDaysCount}/50d · Re-Entry &amp; Gifts · Non-Withdrawable)
               </p>
+              <p className="text-[10.5px] sm:text-xs text-[#fde68a] tabular-nums mt-0.5">
+                {programInfo.withdrawalsEnabled
+                  ? `Min Withdraw ₹${programInfo.minWithdrawalInr.toLocaleString('en-IN')} · Max ₹${programInfo.maxWithdrawalInr.toLocaleString('en-IN')} · Admin Charge ${programInfo.withdrawalChargePercent}%`
+                  : 'Withdrawals temporarily paused by Admin'}
+              </p>
             </div>
           </div>
 
-          <div className="text-right shrink-0 space-y-1">
-            <p className="text-[10.5px] sm:text-xs font-semibold text-[#ffe69a]">
+          <div className="text-right shrink-0 space-y-1.5">
+            <p className="text-[10.5px] sm:text-xs font-semibold text-[#ffe69a] tabular-nums">
               Lifetime Earned: ₹{totalEarnedInr.toLocaleString('en-IN')}
             </p>
-            <button
-              type="button"
-              onClick={onOpenRewards}
-              className="ibs-ref-join-3 min-h-[36px] px-3.5 py-1 rounded-full text-[11px] sm:text-xs font-bold whitespace-nowrap cursor-pointer"
-            >
-              Withdraw / Gifts →
-            </button>
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setWithdrawOpen((prev) => !prev)}
+                className="stage-btn-gold min-h-[38px] px-3.5 py-1.5 text-[11px] sm:text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+              >
+                <ArrowDownToLine className="w-3.5 h-3.5 shrink-0" />
+                <span>{withdrawOpen ? 'Hide Withdraw' : 'Withdraw Money'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={onOpenRewards}
+                className="ibs-ref-join-3 min-h-[38px] px-3.5 py-1.5 rounded-full text-[11px] sm:text-xs font-bold whitespace-nowrap cursor-pointer"
+              >
+                Gifts &amp; Store →
+              </button>
+            </div>
           </div>
         </div>
 
@@ -703,6 +738,31 @@ export function AnalyticsPage({
             </p>
           </button>
         </div>
+
+        {withdrawOpen && (
+          <div className="pt-3 border-t border-white/15">
+            <WalletWithdrawalPanel
+              idPrefix="account-wallet"
+              compactHeader
+              walletBalanceInr={walletBalanceInr}
+              bonusBalanceInr={bonusBalanceInr}
+              canWithdraw={Boolean(referral?.canWithdraw ?? accountTier === 'associate')}
+              rules={{
+                withdrawalsEnabled: programInfo.withdrawalsEnabled,
+                minWithdrawalInr: programInfo.minWithdrawalInr,
+                maxWithdrawalInr: programInfo.maxWithdrawalInr,
+                withdrawalChargePercent: programInfo.withdrawalChargePercent,
+                withdrawalNote: programInfo.withdrawalNote,
+              }}
+              withdrawals={referral?.withdrawals || []}
+              onUnlock100Package={onUnlock100Package}
+              onSuccess={async () => {
+                await loadProfileData();
+                onProfileUpdated?.();
+              }}
+            />
+          </div>
+        )}
       </section>
 
       {/* 2B. Refer & Earn Box (Shifted to User Account Page) */}
@@ -1048,7 +1108,7 @@ export function AnalyticsPage({
                 Income &amp; Commission Ledger
               </h2>
             </div>
-            <div className="flex items-center gap-3 text-[11px] sm:text-xs font-semibold text-[#bfdbfe] tabular-nums">
+            <div className="flex flex-wrap items-center gap-3 text-[11px] sm:text-xs font-semibold text-[#bfdbfe] tabular-nums">
               <span className="inline-flex items-center gap-1">
                 <Users className="w-3.5 h-3.5 text-[#7dd3fc]" />
                 Team Paid: ₹{(referral?.teamPaidVolumeInr ?? 0).toLocaleString('en-IN')}
@@ -1057,6 +1117,19 @@ export function AnalyticsPage({
                 <Award className="w-3.5 h-3.5" />
                 {activeRankTitle}
               </span>
+              {!withdrawOpen && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setWithdrawOpen(true);
+                    document.getElementById('account-wallet-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                  }}
+                  className="stage-btn-gold min-h-[32px] px-3 py-1 text-[11px] font-extrabold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                >
+                  <ArrowDownToLine className="w-3.5 h-3.5" />
+                  <span>Withdraw</span>
+                </button>
+              )}
             </div>
           </div>
 

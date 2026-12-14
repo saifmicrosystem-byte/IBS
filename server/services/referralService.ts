@@ -85,7 +85,12 @@ async function ensureReferralSchemaReady(): Promise<void> {
             'student_reward_pkg50_paise',
             'student_reward_pkg100_paise',
             'student_gifts_enabled',
-            'student_gift_catalog'
+            'student_gift_catalog',
+            'withdrawals_enabled',
+            'min_withdrawal_inr',
+            'max_withdrawal_inr',
+            'withdrawal_charge_bps',
+            'withdrawal_note'
           );
       `);
       const colNames = new Set(
@@ -93,7 +98,7 @@ async function ensureReferralSchemaReady(): Promise<void> {
       );
       const hadGiftCol = colNames.has('student_gift_catalog');
 
-      if (colNames.size < 11) {
+      if (colNames.size < 16) {
         await pgDb.execute(sql`
           ALTER TABLE referral_settings
             ADD COLUMN IF NOT EXISTS sponsor_enabled boolean NOT NULL DEFAULT true,
@@ -106,7 +111,28 @@ async function ensureReferralSchemaReady(): Promise<void> {
             ADD COLUMN IF NOT EXISTS student_reward_pkg50_paise integer NOT NULL DEFAULT 800,
             ADD COLUMN IF NOT EXISTS student_reward_pkg100_paise integer NOT NULL DEFAULT 1500,
             ADD COLUMN IF NOT EXISTS student_gifts_enabled boolean NOT NULL DEFAULT true,
-            ADD COLUMN IF NOT EXISTS student_gift_catalog jsonb NOT NULL DEFAULT '[]'::jsonb;
+            ADD COLUMN IF NOT EXISTS student_gift_catalog jsonb NOT NULL DEFAULT '[]'::jsonb,
+            ADD COLUMN IF NOT EXISTS withdrawals_enabled boolean NOT NULL DEFAULT true,
+            ADD COLUMN IF NOT EXISTS min_withdrawal_inr integer NOT NULL DEFAULT 50,
+            ADD COLUMN IF NOT EXISTS max_withdrawal_inr integer NOT NULL DEFAULT 50000,
+            ADD COLUMN IF NOT EXISTS withdrawal_charge_bps integer NOT NULL DEFAULT 0,
+            ADD COLUMN IF NOT EXISTS withdrawal_note text NOT NULL DEFAULT '';
+        `);
+      }
+
+      const existingWithdrawCols = await pgDb.execute(sql`
+        SELECT column_name
+        FROM information_schema.columns
+        WHERE table_schema = 'public'
+          AND table_name = 'withdrawal_requests'
+          AND column_name IN ('charge_percent_bps', 'admin_charge_paise', 'net_amount_paise');
+      `);
+      if ((existingWithdrawCols.rows || []).length < 3) {
+        await pgDb.execute(sql`
+          ALTER TABLE withdrawal_requests
+            ADD COLUMN IF NOT EXISTS charge_percent_bps integer NOT NULL DEFAULT 0,
+            ADD COLUMN IF NOT EXISTS admin_charge_paise integer NOT NULL DEFAULT 0,
+            ADD COLUMN IF NOT EXISTS net_amount_paise integer NOT NULL DEFAULT 0;
         `);
       }
 
@@ -528,6 +554,11 @@ export interface FormattedReferralSettings {
   studentRewardPkg100Inr: number;
   studentGiftsEnabled: boolean;
   studentGiftCatalog: StudentGiftTierRecord[];
+  withdrawalsEnabled: boolean;
+  minWithdrawalInr: number;
+  maxWithdrawalInr: number;
+  withdrawalChargePercent: number;
+  withdrawalNote: string;
 }
 
 function normalizePercentArray(raw: unknown, count: number, fallbackList: number[], defaultTail: number): number[] {
@@ -548,6 +579,12 @@ function formatReferralSettings(row: typeof referralSettings.$inferSelect): Form
   const pkg30Paise = Number.isFinite(Number(row.studentRewardPkg30Paise)) ? Number(row.studentRewardPkg30Paise) : 500;
   const pkg50Paise = Number.isFinite(Number(row.studentRewardPkg50Paise)) ? Number(row.studentRewardPkg50Paise) : 800;
   const pkg100Paise = Number.isFinite(Number(row.studentRewardPkg100Paise)) ? Number(row.studentRewardPkg100Paise) : 1500;
+  const minWithdrawalInr = Math.max(1, Math.min(100000, Math.round(Number(row.minWithdrawalInr) || 50)));
+  const maxWithdrawalInr = Math.max(
+    minWithdrawalInr,
+    Math.min(500000, Math.round(Number(row.maxWithdrawalInr) || 50000))
+  );
+  const rawChargeBps = Number.isFinite(Number(row.withdrawalChargeBps)) ? Number(row.withdrawalChargeBps) : 0;
 
   return {
     id: row.id,
@@ -574,6 +611,11 @@ function formatReferralSettings(row: typeof referralSettings.$inferSelect): Form
     studentGiftCatalog: Array.isArray(row.studentGiftCatalog)
       ? row.studentGiftCatalog
       : DEFAULT_STUDENT_GIFT_CATALOG,
+    withdrawalsEnabled: row.withdrawalsEnabled !== false,
+    minWithdrawalInr,
+    maxWithdrawalInr,
+    withdrawalChargePercent: Math.max(0, Math.min(50, Number((rawChargeBps / 100).toFixed(2)))),
+    withdrawalNote: String(row.withdrawalNote || '').trim(),
   };
 }
 
@@ -602,6 +644,11 @@ export async function getOrCreateReferralSettings(): Promise<FormattedReferralSe
       studentRewardPkg100Paise: DEFAULT_STUDENT_REWARD_PKG100_INR * 100,
       studentGiftsEnabled: true,
       studentGiftCatalog: DEFAULT_STUDENT_GIFT_CATALOG,
+      withdrawalsEnabled: true,
+      minWithdrawalInr: 50,
+      maxWithdrawalInr: 50000,
+      withdrawalChargeBps: 0,
+      withdrawalNote: '',
     })
     .returning();
   return formatReferralSettings(inserted);
@@ -624,6 +671,11 @@ export async function updateReferralSettings(input: {
   studentRewardPkg100Inr?: number;
   studentGiftsEnabled?: boolean;
   studentGiftCatalog?: StudentGiftTierRecord[];
+  withdrawalsEnabled?: boolean;
+  minWithdrawalInr?: number;
+  maxWithdrawalInr?: number;
+  withdrawalChargePercent?: number;
+  withdrawalNote?: string;
 }): Promise<FormattedReferralSettings> {
   const current = await getOrCreateReferralSettings();
   const maxLevels = Math.max(1, Math.min(50, Math.round(input.maxLevels)));
@@ -707,6 +759,25 @@ export async function updateReferralSettings(input: {
     enabled: Boolean(g.enabled),
   }));
 
+  const withdrawalsEnabled =
+    input.withdrawalsEnabled !== undefined ? Boolean(input.withdrawalsEnabled) : current.withdrawalsEnabled;
+  const rawMinW = input.minWithdrawalInr !== undefined ? Number(input.minWithdrawalInr) : current.minWithdrawalInr;
+  const minWithdrawalInr = Math.max(1, Math.min(100000, Math.round(Number.isFinite(rawMinW) ? rawMinW : 50)));
+  const rawMaxW = input.maxWithdrawalInr !== undefined ? Number(input.maxWithdrawalInr) : current.maxWithdrawalInr;
+  const maxWithdrawalInr = Math.max(1, Math.min(500000, Math.round(Number.isFinite(rawMaxW) ? rawMaxW : 50000)));
+  if (maxWithdrawalInr < minWithdrawalInr) {
+    throw new Error(`Maximum withdrawal (₹${maxWithdrawalInr}) must be >= Minimum withdrawal (₹${minWithdrawalInr})`);
+  }
+  const rawChargePct =
+    input.withdrawalChargePercent !== undefined ? Number(input.withdrawalChargePercent) : current.withdrawalChargePercent;
+  const withdrawalChargePercent = Math.max(
+    0,
+    Math.min(50, Math.round((Number.isFinite(rawChargePct) ? rawChargePct : 0) * 100) / 100)
+  );
+  const withdrawalChargeBps = Math.round(withdrawalChargePercent * 100);
+  const withdrawalNote =
+    input.withdrawalNote !== undefined ? String(input.withdrawalNote || '').trim().slice(0, 240) : current.withdrawalNote;
+
   const [updated] = await pgDb
     .update(referralSettings)
     .set({
@@ -726,6 +797,11 @@ export async function updateReferralSettings(input: {
       studentRewardPkg100Paise,
       studentGiftsEnabled,
       studentGiftCatalog: cleanGifts,
+      withdrawalsEnabled,
+      minWithdrawalInr,
+      maxWithdrawalInr,
+      withdrawalChargeBps,
+      withdrawalNote,
       updatedAt: new Date(),
     })
     .where(eq(referralSettings.id, current.id))
@@ -1827,6 +1903,11 @@ export async function getUserReferralDashboard(userIdOrUid: string) {
       studentRewardPkg50Inr: settings.studentRewardPkg50Inr,
       studentRewardPkg100Inr: settings.studentRewardPkg100Inr,
       studentGiftsEnabled: settings.studentGiftsEnabled,
+      withdrawalsEnabled: settings.withdrawalsEnabled,
+      minWithdrawalInr: settings.minWithdrawalInr,
+      maxWithdrawalInr: settings.maxWithdrawalInr,
+      withdrawalChargePercent: settings.withdrawalChargePercent,
+      withdrawalNote: settings.withdrawalNote,
     },
     studentGifts: settings.studentGiftsEnabled
       ? settings.studentGiftCatalog.filter((g) => g.enabled)
@@ -1918,6 +1999,11 @@ export async function getAdminReferralOverview() {
       studentRewardPkg100Inr: settings.studentRewardPkg100Inr,
       studentGiftsEnabled: settings.studentGiftsEnabled,
       studentGiftCatalog: settings.studentGiftCatalog,
+      withdrawalsEnabled: settings.withdrawalsEnabled,
+      minWithdrawalInr: settings.minWithdrawalInr,
+      maxWithdrawalInr: settings.maxWithdrawalInr,
+      withdrawalChargePercent: settings.withdrawalChargePercent,
+      withdrawalNote: settings.withdrawalNote,
     },
     metrics: {
       totalReferralPaidInr: Number(((Number(totals?.totalReferralPaise) || 0) / 100).toFixed(2)),
@@ -2071,12 +2157,26 @@ export async function settleMonthlyIncomeShare(monthKeyInput?: string): Promise<
 }
 
 function mapWithdrawalRow(row: typeof withdrawalRequests.$inferSelect) {
+  const amountPaise = Number(row.amountPaise) || 0;
+  const chargePercentBps = Math.max(0, Number(row.chargePercentBps) || 0);
+  const adminChargePaise = Math.max(0, Number(row.adminChargePaise) || 0);
+  const rawNetPaise = Number(row.netAmountPaise) || 0;
+  const netAmountPaise =
+    rawNetPaise > 0
+      ? rawNetPaise
+      : chargePercentBps === 0 && adminChargePaise === 0
+      ? amountPaise
+      : Math.max(0, amountPaise - adminChargePaise);
+
   return {
     id: String(row.id),
     userId: String(row.userId),
     userName: row.userName,
     userEmail: row.userEmail,
-    amountInr: Number((row.amountPaise / 100).toFixed(2)),
+    amountInr: Number((amountPaise / 100).toFixed(2)),
+    chargePercent: Number((chargePercentBps / 100).toFixed(2)),
+    adminChargeInr: Number((adminChargePaise / 100).toFixed(2)),
+    netAmountInr: Number((netAmountPaise / 100).toFixed(2)),
     payoutMethod: row.payoutMethod as 'upi' | 'bank',
     upiId: row.upiId || undefined,
     bankName: row.bankName || undefined,
@@ -2106,6 +2206,13 @@ export async function createWithdrawalRequest(params: {
   accountNumber?: string;
   ifscCode?: string;
 }) {
+  const settings = await getOrCreateReferralSettings();
+  if (!settings.withdrawalsEnabled) {
+    throw new Error(
+      settings.withdrawalNote || 'Wallet withdrawals are temporarily paused by Admin. Please try again shortly.'
+    );
+  }
+
   const user = await resolveNumericUser(params.userIdOrUid);
   if (!user) {
     throw new Error('User account not found');
@@ -2118,10 +2225,18 @@ export async function createWithdrawalRequest(params: {
     );
   }
 
-  const amountPaise = Math.round(params.amountInr * 100);
-  if (!Number.isFinite(amountPaise) || amountPaise < 5000) {
-    throw new Error('Minimum withdrawal amount is ₹50');
+  const roundedInr = Math.round(Number(params.amountInr));
+  if (!Number.isFinite(roundedInr) || roundedInr < settings.minWithdrawalInr) {
+    throw new Error(`Minimum withdrawal amount is ₹${settings.minWithdrawalInr.toLocaleString('en-IN')}`);
   }
+  if (roundedInr > settings.maxWithdrawalInr) {
+    throw new Error(`Maximum withdrawal per request is ₹${settings.maxWithdrawalInr.toLocaleString('en-IN')}`);
+  }
+
+  const amountPaise = Math.round(roundedInr * 100);
+  const chargePercentBps = Math.max(0, Math.round(settings.withdrawalChargePercent * 100));
+  const adminChargePaise = Math.round((amountPaise * chargePercentBps) / 10000);
+  const netAmountPaise = Math.max(0, amountPaise - adminChargePaise);
 
   const created = await pgDb.transaction(async (tx) => {
     const [debitedUser] = await tx
@@ -2146,6 +2261,9 @@ export async function createWithdrawalRequest(params: {
         userName: user.name,
         userEmail: user.email,
         amountPaise,
+        chargePercentBps,
+        adminChargePaise,
+        netAmountPaise,
         payoutMethod: params.payoutMethod,
         upiId: (params.upiId || '').trim(),
         bankName: (params.bankName || '').trim(),
@@ -2161,6 +2279,11 @@ export async function createWithdrawalRequest(params: {
         ? `UPI (${(params.upiId || '').trim()})`
         : `Bank A/C ${(params.accountNumber || '').trim().slice(-4)}`;
 
+    const feeSummary =
+      adminChargePaise > 0
+        ? ` · Admin Charge ${settings.withdrawalChargePercent}% (₹${(adminChargePaise / 100).toFixed(2)}) · Net Payout ₹${(netAmountPaise / 100).toFixed(2)}`
+        : '';
+
     await tx.insert(referralCommissions).values({
       txKey: `wdr_req_${inserted.id}`,
       beneficiaryUserId: user.id,
@@ -2170,10 +2293,10 @@ export async function createWithdrawalRequest(params: {
       contestTitle: 'Wallet Withdrawal Request',
       entryType: 'withdrawal_request',
       level: 0,
-      percentBps: 0,
-      baseAmountPaise: amountPaise,
+      percentBps: chargePercentBps,
+      baseAmountPaise: netAmountPaise,
       amountPaise: -amountPaise,
-      note: `Withdrawal request #${inserted.id} via ${destLabel} (Pending Admin Payout)`,
+      note: `Withdrawal request #${inserted.id} via ${destLabel}${feeSummary} (Pending Admin Payout)`,
     });
 
     return {
@@ -2186,6 +2309,7 @@ export async function createWithdrawalRequest(params: {
 }
 
 export async function listUserWithdrawals(userIdOrUid: string) {
+  await ensureReferralSchemaReady();
   const user = await resolveNumericUser(userIdOrUid);
   if (!user) return [];
   const rows = await pgDb
@@ -2198,6 +2322,7 @@ export async function listUserWithdrawals(userIdOrUid: string) {
 }
 
 export async function listAllWithdrawals() {
+  await ensureReferralSchemaReady();
   const rows = await pgDb
     .select()
     .from(withdrawalRequests)
@@ -2216,6 +2341,7 @@ export async function approveWithdrawalRequest(params: {
   payoutReference?: string;
   adminNote?: string;
 }) {
+  await ensureReferralSchemaReady();
   const numId = Number(params.id);
   if (!Number.isInteger(numId) || numId <= 0) {
     throw new Error('Invalid withdrawal request ID');

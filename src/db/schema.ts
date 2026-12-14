@@ -208,6 +208,11 @@ export const referralSettings = pgTable('referral_settings', {
   studentRewardPkg100Paise: integer('student_reward_pkg100_paise').notNull().default(1500),
   studentGiftsEnabled: boolean('student_gifts_enabled').notNull().default(true),
   studentGiftCatalog: jsonb('student_gift_catalog').$type<StudentGiftTierRecord[]>().notNull().default([]),
+  withdrawalsEnabled: boolean('withdrawals_enabled').notNull().default(true),
+  minWithdrawalInr: integer('min_withdrawal_inr').notNull().default(50),
+  maxWithdrawalInr: integer('max_withdrawal_inr').notNull().default(50000),
+  withdrawalChargeBps: integer('withdrawal_charge_bps').notNull().default(0),
+  withdrawalNote: text('withdrawal_note').notNull().default(''),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
 
@@ -237,6 +242,9 @@ export const withdrawalRequests = pgTable('withdrawal_requests', {
   userName: text('user_name').notNull(),
   userEmail: text('user_email').notNull(),
   amountPaise: integer('amount_paise').notNull(),
+  chargePercentBps: integer('charge_percent_bps').notNull().default(0),
+  adminChargePaise: integer('admin_charge_paise').notNull().default(0),
+  netAmountPaise: integer('net_amount_paise').notNull().default(0),
   payoutMethod: text('payout_method').notNull().default('upi'), // 'upi' | 'bank'
   upiId: text('upi_id').notNull().default(''),
   bankName: text('bank_name').notNull().default(''),

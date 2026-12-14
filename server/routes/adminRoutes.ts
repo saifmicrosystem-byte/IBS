@@ -582,6 +582,11 @@ router.put('/referrals/settings', requirePermission('referrals'), async (req, re
       studentRewardPkg100Inr: z.number().min(0).max(500).optional(),
       studentGiftsEnabled: z.boolean().optional(),
       studentGiftCatalog: z.array(studentGiftSchema).max(50).optional(),
+      withdrawalsEnabled: z.boolean().optional(),
+      minWithdrawalInr: z.number().int().min(1).max(100000).optional(),
+      maxWithdrawalInr: z.number().int().min(1).max(500000).optional(),
+      withdrawalChargePercent: z.number().min(0).max(50).optional(),
+      withdrawalNote: z.string().trim().max(240).optional(),
     });
 
     const parsed = settingsSchema.safeParse(body);

@@ -893,6 +893,11 @@ export const api = {
         studentRewardPkg100Inr: number;
         studentGiftsEnabled: boolean;
         studentGiftCatalog: StudentGiftTier[];
+        withdrawalsEnabled: boolean;
+        minWithdrawalInr: number;
+        maxWithdrawalInr: number;
+        withdrawalChargePercent: number;
+        withdrawalNote: string;
       }>('/api/referrals/program');
     },
     me() {

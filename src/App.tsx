@@ -423,6 +423,9 @@ export default function App() {
             onGoPractice={() => setView('practice')}
             onOpenRewards={() => setView('rewards')}
             onUnlock100Package={() => void handleOpen100PackagePayment()}
+            onProfileUpdated={() => {
+              void refreshProfile();
+            }}
             onEnterExamHall={(contestId) => {
               setSelectedContestId(contestId);
               void refreshCatalog();

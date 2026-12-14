@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  ArrowDownToLine,
   Award,
   Check,
   Clock,
@@ -21,6 +20,7 @@ import {
 import { api } from '../lib/api';
 import { getReferralLevelTitle } from '../lib/referralLevels';
 import { DownlineTreeExplorer } from './DownlineTreeExplorer';
+import { WalletWithdrawalPanel } from './WalletWithdrawalPanel';
 import type {
   RankRewardTier,
   ReferralDashboardData,
@@ -61,6 +61,11 @@ export function RewardsReferralPage({
     studentRewardPkg100Inr: number;
     studentGiftsEnabled: boolean;
     studentGiftCatalog: StudentGiftTier[];
+    withdrawalsEnabled: boolean;
+    minWithdrawalInr: number;
+    maxWithdrawalInr: number;
+    withdrawalChargePercent: number;
+    withdrawalNote: string;
   } | null>(null);
   const [loading, setLoading] = useState(false);
   const [copiedType, setCopiedType] = useState<'code' | 'link' | null>(null);
@@ -68,16 +73,6 @@ export function RewardsReferralPage({
   const [bindMsg, setBindMsg] = useState('');
   const [bindError, setBindError] = useState('');
   const [binding, setBinding] = useState(false);
-  const [wMethod, setWMethod] = useState<'upi' | 'bank'>('upi');
-  const [wAmount, setWAmount] = useState('50');
-  const [wUpiId, setWUpiId] = useState('');
-  const [wBankName, setWBankName] = useState('');
-  const [wAccountHolder, setWAccountHolder] = useState('');
-  const [wAccountNumber, setWAccountNumber] = useState('');
-  const [wIfsc, setWIfsc] = useState('');
-  const [wSubmitting, setWSubmitting] = useState(false);
-  const [wMsg, setWMsg] = useState('');
-  const [wError, setWError] = useState('');
 
   // Student Gift Claim modal state
   const [claimingGift, setClaimingGift] = useState<StudentGiftTier | null>(null);
@@ -170,49 +165,6 @@ export function RewardsReferralPage({
       setBindError(err instanceof Error ? err.message : 'Unable to link referral code');
     } finally {
       setBinding(false);
-    }
-  }
-
-  async function handleSubmitWithdrawal(e: React.FormEvent) {
-    e.preventDefault();
-    setWError('');
-    setWMsg('');
-    const amt = Math.round(Number(wAmount));
-    if (!Number.isFinite(amt) || amt < 50) {
-      setWError('Minimum withdrawal amount is ₹50.');
-      return;
-    }
-    if (dashboard && amt > dashboard.walletBalanceInr) {
-      setWError(`Insufficient wallet balance (Available: ₹${dashboard.walletBalanceInr}).`);
-      return;
-    }
-
-    setWSubmitting(true);
-    try {
-      const res = await api.referrals.withdraw({
-        amountInr: amt,
-        payoutMethod: wMethod,
-        ...(wMethod === 'upi'
-          ? { upiId: wUpiId.trim() }
-          : {
-              bankName: wBankName.trim(),
-              accountHolder: wAccountHolder.trim(),
-              accountNumber: wAccountNumber.trim(),
-              ifscCode: wIfsc.trim().toUpperCase(),
-            }),
-      });
-      setWMsg(
-        `Withdrawal request #${res.withdrawal.id} for ₹${res.withdrawal.amountInr} submitted! Admin will transfer to your ${
-          wMethod === 'upi' ? 'UPI ID' : 'Bank Account'
-        } shortly.`
-      );
-      setWAmount('50');
-      await loadData();
-      onProfileUpdated();
-    } catch (err) {
-      setWError(err instanceof Error ? err.message : 'Unable to submit withdrawal request');
-    } finally {
-      setWSubmitting(false);
     }
   }
 
@@ -788,253 +740,26 @@ export function RewardsReferralPage({
           )}
 
           {/* Wallet Withdrawal Request Card (Official Associate ₹100 ONLY) */}
-          <section className="stage-card p-5 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 className="stage-heading font-display text-base font-black inline-flex items-center gap-2">
-                  <ArrowDownToLine className="w-4 h-4 text-[#4ade80]" />
-                  Withdraw Wallet Balance (UPI / Bank)
-                </h2>
-                <p className="text-xs text-[#b9c3ff]">
-                  Minimum withdrawal ₹50. Cash withdrawal is available exclusively for Official Associates (₹100 Package). Student Reward Coins (₹{bonusBalanceInr.toLocaleString('en-IN')}) apply to Contest Re-Entry &amp; Gifts only.
-                </p>
-              </div>
-              <div className="stage-subcard px-3.5 py-2 text-right tabular-nums">
-                <p className="text-[10px] font-mono text-[#b9c3ff]">Withdrawable</p>
-                <p className="font-mono text-lg font-black text-[#4ade80]">
-                  ₹{dashboard.walletBalanceInr.toLocaleString('en-IN')}
-                </p>
-              </div>
-            </div>
-
-            {!dashboard.canWithdraw ? (
-              <div className="stage-subcard p-4 border-[#f59e0b]/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="flex items-start gap-2.5 min-w-0">
-                  <div className="w-9 h-9 rounded-xl bg-[#f5c542]/15 border border-[#f5c542]/60 text-[#ffd45a] flex items-center justify-center shrink-0">
-                    <Lock className="w-4 h-4" />
-                  </div>
-                  <div className="space-y-0.5 min-w-0">
-                    <p className="text-xs sm:text-sm font-extrabold text-[#ffd45a]">
-                      Cash Withdrawal Locked — ₹100 Official Associate Package Required
-                    </p>
-                    <p className="text-xs text-[#dbeafe] leading-relaxed">
-                      On the ₹30 / ₹50 Student Tier, referral rewards go directly to your Reward Wallet for Contest Re-Entry &amp; Student Gifts. Buy the ₹100 Diamond Package to unlock Sponsor Income, Multi-Level Commissions, Team Share, Rank Bonuses &amp; UPI/Bank Payouts.
-                    </p>
-                  </div>
-                </div>
-                {onUnlock100Package && (
-                  <button
-                    type="button"
-                    onClick={onUnlock100Package}
-                    className="stage-btn-gold min-h-[42px] px-4 py-2 text-xs font-extrabold whitespace-nowrap shrink-0"
-                  >
-                    Upgrade to ₹100 Associate →
-                  </button>
-                )}
-              </div>
-            ) : (
-              <>
-                {wError && (
-                  <div className="p-3 rounded-xl bg-[#e03144]/25 border border-[#e03144] text-xs text-white font-semibold">
-                    {wError}
-                  </div>
-                )}
-                {wMsg && (
-                  <div className="p-3 rounded-xl bg-[#1faa59]/25 border border-[#4ade80] text-xs text-white font-semibold">
-                    {wMsg}
-                  </div>
-                )}
-
-                <form onSubmit={handleSubmitWithdrawal} className="space-y-3">
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div>
-                      <label className="block text-[11px] font-mono text-[#ffd45a] mb-1">
-                        Payout Method
-                      </label>
-                      <div className="grid grid-cols-2 gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => setWMethod('upi')}
-                          className={`min-h-[40px] rounded-xl text-xs font-bold border transition-colors ${
-                            wMethod === 'upi'
-                              ? 'stage-btn-gold'
-                              : 'bg-white/5 border-white/15 text-white hover:bg-white/10'
-                          }`}
-                        >
-                          UPI Payout
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setWMethod('bank')}
-                          className={`min-h-[40px] rounded-xl text-xs font-bold border transition-colors ${
-                            wMethod === 'bank'
-                              ? 'stage-btn-gold'
-                              : 'bg-white/5 border-white/15 text-white hover:bg-white/10'
-                          }`}
-                        >
-                          Bank Transfer
-                        </button>
-                      </div>
-                    </div>
-
-                    <div>
-                      <label htmlFor="withdraw-amount-input" className="block text-[11px] font-mono text-[#ffd45a] mb-1">
-                        Amount ₹ (Min ₹50)
-                      </label>
-                      <input
-                        id="withdraw-amount-input"
-                        type="number"
-                        required
-                        min={50}
-                        max={Math.max(50, Math.floor(dashboard.walletBalanceInr))}
-                        value={wAmount}
-                        onChange={(e) => setWAmount(e.target.value)}
-                        placeholder="50"
-                        className="stage-input w-full px-3 py-2 text-sm font-mono font-bold"
-                      />
-                    </div>
-
-                    {wMethod === 'upi' ? (
-                      <div>
-                        <label htmlFor="withdraw-upi-input" className="block text-[11px] font-mono text-[#ffd45a] mb-1">
-                          Your UPI ID *
-                        </label>
-                        <input
-                          id="withdraw-upi-input"
-                          type="text"
-                          required
-                          value={wUpiId}
-                          onChange={(e) => setWUpiId(e.target.value)}
-                          placeholder="yourname@okicici"
-                          className="stage-input w-full px-3 py-2 text-sm font-mono"
-                        />
-                      </div>
-                    ) : (
-                      <div>
-                        <label htmlFor="withdraw-holder-input" className="block text-[11px] font-mono text-[#ffd45a] mb-1">
-                          Account Holder Name *
-                        </label>
-                        <input
-                          id="withdraw-holder-input"
-                          type="text"
-                          required
-                          value={wAccountHolder}
-                          onChange={(e) => setWAccountHolder(e.target.value)}
-                          placeholder="Full Name"
-                          className="stage-input w-full px-3 py-2 text-sm"
-                        />
-                      </div>
-                    )}
-                  </div>
-
-                  {wMethod === 'bank' && (
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                      <div>
-                        <label className="block text-[11px] font-mono text-[#b9c3ff] mb-1">
-                          Bank Name
-                        </label>
-                        <input
-                          type="text"
-                          value={wBankName}
-                          onChange={(e) => setWBankName(e.target.value)}
-                          placeholder="e.g. SBI / HDFC"
-                          className="stage-input w-full px-3 py-2 text-xs"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] font-mono text-[#ffd45a] mb-1">
-                          Account Number *
-                        </label>
-                        <input
-                          type="text"
-                          required
-                          value={wAccountNumber}
-                          onChange={(e) => setWAccountNumber(e.target.value)}
-                          placeholder="Account Number"
-                          className="stage-input w-full px-3 py-2 text-xs font-mono"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] font-mono text-[#ffd45a] mb-1">
-                          IFSC Code *
-                        </label>
-                        <input
-                          type="text"
-                          required
-                          value={wIfsc}
-                          onChange={(e) => setWIfsc(e.target.value.toUpperCase())}
-                          placeholder="e.g. SBIN0001234"
-                          className="stage-input w-full px-3 py-2 text-xs font-mono uppercase"
-                        />
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                    <p className="text-[11px] text-[#b9c3ff]">
-                      If Admin rejects a payout request, the full amount is instantly refunded to your wallet.
-                    </p>
-                    <button
-                      type="submit"
-                      disabled={wSubmitting || dashboard.walletBalanceInr < 50}
-                      className="stage-btn-gold min-h-[42px] px-5 py-2 text-xs font-black disabled:opacity-50"
-                    >
-                      {wSubmitting
-                        ? 'Submitting Request...'
-                        : dashboard.walletBalanceInr < 50
-                        ? 'Min ₹50 Needed to Withdraw'
-                        : 'Request Withdrawal'}
-                    </button>
-                  </div>
-                </form>
-              </>
-            )}
-
-            {dashboard.withdrawals && dashboard.withdrawals.length > 0 && (
-              <div className="pt-3 border-t border-white/10 space-y-2">
-                <p className="text-xs font-bold text-[#ffd45a]">My Withdrawal Requests</p>
-                <div className="space-y-2">
-                  {dashboard.withdrawals.map((w) => (
-                    <div
-                      key={w.id}
-                      className="stage-subcard p-3 flex flex-wrap items-center justify-between gap-2 text-xs"
-                    >
-                      <div className="min-w-0 space-y-0.5">
-                        <p className="font-bold text-white truncate">
-                          ₹{w.amountInr.toLocaleString('en-IN')} via{' '}
-                          {w.payoutMethod === 'upi'
-                            ? `UPI (${w.upiId})`
-                            : `${w.bankName || 'Bank'} A/C ••••${(w.accountNumber || '').slice(-4)}`}
-                        </p>
-                        <p className="text-[11px] text-[#b9c3ff] truncate">
-                          {new Date(w.createdAt).toLocaleString('en-IN')}
-                          {w.payoutReference ? ` · Ref/UTR: ${w.payoutReference}` : ''}
-                          {w.adminNote ? ` · ${w.adminNote}` : ''}
-                        </p>
-                      </div>
-                      <span
-                        className={`inline-flex items-center gap-1 font-mono text-[11px] font-extrabold uppercase shrink-0 ${
-                          w.status === 'approved'
-                            ? 'text-[#4ade80]'
-                            : w.status === 'rejected'
-                            ? 'text-[#ff7b8a]'
-                            : 'text-[#ffd45a]'
-                        }`}
-                      >
-                        {w.status === 'approved' ? (
-                          <Check className="w-3.5 h-3.5" />
-                        ) : w.status === 'rejected' ? (
-                          <XCircle className="w-3.5 h-3.5" />
-                        ) : (
-                          <Clock className="w-3.5 h-3.5" />
-                        )}
-                        {w.status === 'approved' ? 'Paid' : w.status}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
+          <section className="stage-card p-5">
+            <WalletWithdrawalPanel
+              idPrefix="rewards"
+              walletBalanceInr={dashboard.walletBalanceInr}
+              bonusBalanceInr={bonusBalanceInr}
+              canWithdraw={dashboard.canWithdraw}
+              rules={{
+                withdrawalsEnabled: dashboard.config.withdrawalsEnabled !== false,
+                minWithdrawalInr: dashboard.config.minWithdrawalInr ?? 50,
+                maxWithdrawalInr: dashboard.config.maxWithdrawalInr ?? 50000,
+                withdrawalChargePercent: dashboard.config.withdrawalChargePercent ?? 0,
+                withdrawalNote: dashboard.config.withdrawalNote || '',
+              }}
+              withdrawals={dashboard.withdrawals || []}
+              onUnlock100Package={onUnlock100Package}
+              onSuccess={async () => {
+                await loadData();
+                onProfileUpdated();
+              }}
+            />
           </section>
 
           {/* Multi-Level Team & Genealogy Tree Explorer */}

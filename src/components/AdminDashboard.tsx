@@ -763,7 +763,7 @@ export function AdminDashboard({
     try {
       await api.admin.updateReferralSettings(refDraft);
       setActionMsg(
-        `Referral & Student Reward plan saved: Sponsor ${refDraft.sponsorEnabled ? `${refDraft.sponsorPercent}%` : 'OFF'}, ${refDraft.maxLevels} levels, Team Share (${refDraft.incomeShareEnabled ? `${refDraft.incomeShareMaxLevels} levels` : 'OFF'}), and Student Rewards (${refDraft.studentReferralEnabled ? `₹${refDraft.studentRewardPkg30Inr}/₹${refDraft.studentRewardPkg50Inr}/₹${refDraft.studentRewardPkg100Inr}` : 'OFF'}) updated.`
+        `Referral & Withdrawal settings saved: Sponsor ${refDraft.sponsorEnabled ? `${refDraft.sponsorPercent}%` : 'OFF'}, ${refDraft.maxLevels} levels, Withdrawals ${refDraft.withdrawalsEnabled !== false ? `ON (Min ₹${refDraft.minWithdrawalInr ?? 50}, Max ₹${refDraft.maxWithdrawalInr ?? 50000}, Admin Charge ${refDraft.withdrawalChargePercent ?? 0}%)` : 'PAUSED'}.`
       );
       await loadAdminData();
       onDataChanged();
@@ -896,8 +896,10 @@ export function AdminDashboard({
       const payoutReference = (payoutRefById[id] || '').trim() || undefined;
       const adminNote = (payoutNoteById[id] || '').trim() || undefined;
       const res = await api.admin.approveWithdrawal(id, { payoutReference, adminNote });
+      const netPaid = res.withdrawal.netAmountInr ?? res.withdrawal.amountInr;
+      const feeTaken = res.withdrawal.adminChargeInr ?? 0;
       setActionMsg(
-        `Marked ₹${res.withdrawal.amountInr} withdrawal as Paid for ${res.withdrawal.userName}${
+        `Marked ₹${netPaid} net payout (Requested ₹${res.withdrawal.amountInr}${feeTaken > 0 ? `, Charge ₹${feeTaken}` : ''}) as Paid for ${res.withdrawal.userName}${
           res.withdrawal.payoutReference ? ` (Ref: ${res.withdrawal.payoutReference})` : ''
         }.`
       );
@@ -3020,9 +3022,15 @@ export function AdminDashboard({
                                 </p>
                               </div>
 
-                              <div className="text-right font-mono tabular-nums shrink-0">
-                                <p className="text-lg font-black text-[#ffd45a]">
-                                  ₹{w.amountInr.toLocaleString('en-IN')}
+                              <div className="text-right font-mono tabular-nums shrink-0 space-y-0.5">
+                                <p className="text-lg font-black text-[#4ade80]">
+                                  Send Net: ₹{(w.netAmountInr ?? w.amountInr).toLocaleString('en-IN')}
+                                </p>
+                                <p className="text-[11px] text-[#cbd5ff]">
+                                  Req ₹{w.amountInr.toLocaleString('en-IN')}
+                                  {(w.adminChargeInr ?? 0) > 0
+                                    ? ` · Fee ${w.chargePercent ?? 0}% (-₹${w.adminChargeInr})`
+                                    : ' · 0% Fee'}
                                 </p>
                                 <p
                                   className={`text-[11px] font-extrabold uppercase ${
@@ -3783,13 +3791,111 @@ export function AdminDashboard({
               </div>
             </div>
 
+            {/* 6. Wallet Withdrawal Limits & Admin Charge (%) */}
+            <div className="stage-subcard p-4 space-y-3 border-[#38bdf8]/45">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-xs sm:text-sm font-extrabold text-[#7dd3fc]">
+                    6. Wallet Withdrawal Rules, Limits &amp; Admin Charge (%)
+                  </h3>
+                  <p className="text-[11px] text-[#b9c3ff]">
+                    Set minimum/maximum withdrawal amounts and optional admin processing fee (%). Users see exact rules and net payout before submitting.
+                  </p>
+                </div>
+                <label className="inline-flex items-center gap-2 cursor-pointer text-xs font-bold text-white">
+                  <input
+                    type="checkbox"
+                    checked={refDraft.withdrawalsEnabled !== false}
+                    onChange={(e) =>
+                      setRefDraft({ ...refDraft, withdrawalsEnabled: e.target.checked })
+                    }
+                    className="accent-[#4ade80] w-4 h-4"
+                  />
+                  <span>Withdrawals Enabled</span>
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="space-y-1">
+                  <label className="block text-[11px] font-mono text-[#ffd45a]">
+                    Minimum Withdrawal (₹)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={100000}
+                    step="1"
+                    value={refDraft.minWithdrawalInr ?? 50}
+                    onChange={(e) =>
+                      setRefDraft({ ...refDraft, minWithdrawalInr: Number(e.target.value) })
+                    }
+                    className="stage-input w-full px-3 py-2 text-sm font-mono font-bold tabular-nums"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="block text-[11px] font-mono text-[#7dd3fc]">
+                    Maximum Withdrawal (₹)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={500000}
+                    step="1"
+                    value={refDraft.maxWithdrawalInr ?? 50000}
+                    onChange={(e) =>
+                      setRefDraft({ ...refDraft, maxWithdrawalInr: Number(e.target.value) })
+                    }
+                    className="stage-input w-full px-3 py-2 text-sm font-mono font-bold tabular-nums"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="block text-[11px] font-mono text-[#4ade80]">
+                    Admin Charge / Fee (%)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={50}
+                    step="0.5"
+                    value={refDraft.withdrawalChargePercent ?? 0}
+                    onChange={(e) =>
+                      setRefDraft({ ...refDraft, withdrawalChargePercent: Number(e.target.value) })
+                    }
+                    className="stage-input w-full px-3 py-2 text-sm font-mono font-bold tabular-nums"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <label className="block text-[11px] font-mono text-[#b9c3ff]">
+                  User Withdrawal Notice / Rule (optional — shown inside User Wallet)
+                </label>
+                <input
+                  type="text"
+                  maxLength={240}
+                  value={refDraft.withdrawalNote ?? ''}
+                  onChange={(e) =>
+                    setRefDraft({ ...refDraft, withdrawalNote: e.target.value })
+                  }
+                  placeholder="e.g. Payouts processed within 24 hours to verified UPI or Bank account."
+                  className="stage-input w-full px-3 py-2 text-xs"
+                />
+              </div>
+
+              <div className="rounded-xl bg-black/25 border border-white/10 px-3 py-2 text-[11px] font-mono text-[#dbeafe] tabular-nums">
+                Preview on ₹100 withdrawal: Admin Charge ({refDraft.withdrawalChargePercent ?? 0}%) = ₹
+                {(((refDraft.withdrawalChargePercent ?? 0) * 100) / 100).toFixed(2)} · User Receives Net = ₹
+                {(100 - ((refDraft.withdrawalChargePercent ?? 0) * 100) / 100).toFixed(2)}
+              </div>
+            </div>
+
             <div className="flex justify-end">
               <button
                 type="submit"
                 disabled={refSaving}
                 className="stage-btn-gold min-h-[44px] px-6 py-2.5 text-xs font-black disabled:opacity-60"
               >
-                {refSaving ? 'Saving Plan...' : 'Save Complete Referral, Student & Gift Plan'}
+                {refSaving ? 'Saving Plan...' : 'Save Complete Referral, Withdrawal & Gift Plan'}
               </button>
             </div>
           </form>
