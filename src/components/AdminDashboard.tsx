@@ -142,6 +142,7 @@ export function AdminDashboard({
   const [subLoginEmail, setSubLoginEmail] = useState('');
   const [claimEmail, setClaimEmail] = useState('');
   const [passcode, setPasscode] = useState('');
+  const [showAdminPasscode, setShowAdminPasscode] = useState(false);
   const [authError, setAuthError] = useState('');
   const [authLoading, setAuthLoading] = useState(false);
 
@@ -288,6 +289,7 @@ export function AdminDashboard({
   const [saName, setSaName] = useState('');
   const [saEmail, setSaEmail] = useState('');
   const [saPasscode, setSaPasscode] = useState('');
+  const [showSaPasscode, setShowSaPasscode] = useState(false);
   const [saRoleLabel, setSaRoleLabel] = useState('Deposit Approval Officer');
   const [saPerms, setSaPerms] = useState<AdminPermissionKey[]>(['deposits']);
   const [savingSa, setSavingSa] = useState(false);
@@ -296,6 +298,7 @@ export function AdminDashboard({
   const [editSaRoleLabel, setEditSaRoleLabel] = useState('');
   const [editSaPerms, setEditSaPerms] = useState<AdminPermissionKey[]>([]);
   const [editSaPasscode, setEditSaPasscode] = useState('');
+  const [showEditSaPasscode, setShowEditSaPasscode] = useState(false);
 
   const [studentUsers, setStudentUsers] = useState<AdminStudentUserRecord[]>([]);
   const [studentTotalCount, setStudentTotalCount] = useState(0);
@@ -313,6 +316,7 @@ export function AdminDashboard({
   const [promotePerms, setPromotePerms] = useState<AdminPermissionKey[]>(['deposits']);
   const [promoteUseExistingPwd, setPromoteUseExistingPwd] = useState(true);
   const [promotePasscode, setPromotePasscode] = useState('');
+  const [showPromotePasscode, setShowPromotePasscode] = useState(false);
   const [promotingUser, setPromotingUser] = useState(false);
 
   const isAdmin = user?.role === 'admin';
@@ -1639,15 +1643,25 @@ export function AdminDashboard({
                     ? 'Create Admin Passcode'
                     : 'Super Admin Passcode'}
                 </label>
-                <input
-                  type="password"
-                  required
-                  minLength={6}
-                  value={passcode}
-                  onChange={(e) => setPasscode(e.target.value)}
-                  placeholder="Minimum 6 characters"
-                  className="stage-input w-full px-3.5 py-3 text-sm"
-                />
+                <div className="relative">
+                  <input
+                    type={showAdminPasscode ? 'text' : 'password'}
+                    required
+                    minLength={6}
+                    value={passcode}
+                    onChange={(e) => setPasscode(e.target.value)}
+                    placeholder="Minimum 6 characters"
+                    className="stage-input w-full pl-3.5 pr-11 py-3 text-sm"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowAdminPasscode((prev) => !prev)}
+                    aria-label={showAdminPasscode ? 'Hide passcode' : 'Show passcode'}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 rounded-lg text-[#b9c3ff] hover:text-white cursor-pointer"
+                  >
+                    {showAdminPasscode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
               </div>
 
               <button
@@ -4839,15 +4853,25 @@ export function AdminDashboard({
                 placeholder="Login Email *"
                 className="stage-input px-3.5 py-2.5 text-sm"
               />
-              <input
-                type="password"
-                required
-                minLength={6}
-                value={saPasscode}
-                onChange={(e) => setSaPasscode(e.target.value)}
-                placeholder="Passcode (min 6 chars) *"
-                className="stage-input px-3.5 py-2.5 text-sm"
-              />
+              <div className="relative">
+                <input
+                  type={showSaPasscode ? 'text' : 'password'}
+                  required
+                  minLength={6}
+                  value={saPasscode}
+                  onChange={(e) => setSaPasscode(e.target.value)}
+                  placeholder="Passcode (min 6 chars) *"
+                  className="stage-input w-full pl-3.5 pr-10 py-2.5 text-sm"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowSaPasscode((prev) => !prev)}
+                  aria-label={showSaPasscode ? 'Hide passcode' : 'Show passcode'}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#b9c3ff] hover:text-white cursor-pointer"
+                >
+                  {showSaPasscode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
               <input
                 type="text"
                 required
@@ -5022,14 +5046,24 @@ export function AdminDashboard({
                     placeholder="Role Title"
                     className="stage-input px-3 py-2 text-sm"
                   />
-                  <input
-                    type="password"
-                    minLength={6}
-                    value={editSaPasscode}
-                    onChange={(e) => setEditSaPasscode(e.target.value)}
-                    placeholder="New Passcode (optional)"
-                    className="stage-input px-3 py-2 text-sm"
-                  />
+                  <div className="relative">
+                    <input
+                      type={showEditSaPasscode ? 'text' : 'password'}
+                      minLength={6}
+                      value={editSaPasscode}
+                      onChange={(e) => setEditSaPasscode(e.target.value)}
+                      placeholder="New Passcode (optional)"
+                      className="stage-input w-full pl-3 pr-10 py-2 text-sm"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowEditSaPasscode((prev) => !prev)}
+                      aria-label={showEditSaPasscode ? 'Hide passcode' : 'Show passcode'}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-[#b9c3ff] hover:text-white cursor-pointer"
+                    >
+                      {showEditSaPasscode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {ADMIN_PERMISSION_META.map((perm) => {
@@ -5432,16 +5466,26 @@ export function AdminDashboard({
                       <label className="block text-[11px] font-bold text-[#ffd45a] mb-1">
                         Set Sub-Admin Passcode (min 6 characters)
                       </label>
-                      <input
-                        type="password"
-                        required
-                        minLength={6}
-                        maxLength={100}
-                        value={promotePasscode}
-                        onChange={(e) => setPromotePasscode(e.target.value)}
-                        placeholder="Staff passcode for /admin login"
-                        className="stage-input w-full px-3 py-2 text-sm"
-                      />
+                      <div className="relative">
+                        <input
+                          type={showPromotePasscode ? 'text' : 'password'}
+                          required
+                          minLength={6}
+                          maxLength={100}
+                          value={promotePasscode}
+                          onChange={(e) => setPromotePasscode(e.target.value)}
+                          placeholder="Staff passcode for /admin login"
+                          className="stage-input w-full pl-3 pr-10 py-2 text-sm"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowPromotePasscode((prev) => !prev)}
+                          aria-label={showPromotePasscode ? 'Hide passcode' : 'Show passcode'}
+                          className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-[#b9c3ff] hover:text-white cursor-pointer"
+                        >
+                          {showPromotePasscode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                        </button>
+                      </div>
                     </div>
                   )}
                 </div>
