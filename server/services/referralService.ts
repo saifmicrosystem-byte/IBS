@@ -675,6 +675,8 @@ async function computeDownlineMetricsMap(maxDisplayLevels = 20): Promise<{
   usersById: Map<number, typeof users.$inferSelect>;
   childrenByParent: Map<number, number[]>;
   paidByUserKey: Map<string, number>;
+  paidOrdersByUserKey: Map<string, number>;
+  maxPackagePaiseByUserKey: Map<string, number>;
 }> {
   const allUsers = await pgDb.select().from(users);
   const usersById = new Map<number, typeof users.$inferSelect>();
@@ -693,18 +695,30 @@ async function computeDownlineMetricsMap(maxDisplayLevels = 20): Promise<{
     .select({
       userId: payments.userId,
       totalInr: sql<number>`coalesce(sum(${payments.amountInr}), 0)::int`,
+      ordersCount: sql<number>`count(*)::int`,
+      maxPackagePaise: sql<number>`coalesce(max(case when ${payments.gateway} <> 'free_test' then (${payments.amountInr} * 100 + coalesce(${payments.bonusUsedPaise}, 0)) else 0 end), 0)::bigint`,
     })
     .from(payments)
     .where(eq(payments.status, 'paid'))
     .groupBy(payments.userId);
 
   const paidByUserKey = new Map<string, number>();
+  const paidOrdersByUserKey = new Map<string, number>();
+  const maxPackagePaiseByUserKey = new Map<string, number>();
   for (const p of paidRows) {
     paidByUserKey.set(p.userId, (Number(p.totalInr) || 0) * 100);
+    paidOrdersByUserKey.set(p.userId, Number(p.ordersCount) || 0);
+    maxPackagePaiseByUserKey.set(p.userId, Number(p.maxPackagePaise) || 0);
   }
 
   void maxDisplayLevels;
-  return { usersById, childrenByParent, paidByUserKey };
+  return {
+    usersById,
+    childrenByParent,
+    paidByUserKey,
+    paidOrdersByUserKey,
+    maxPackagePaiseByUserKey,
+  };
 }
 
 function measureUserTeam(
@@ -1197,7 +1211,13 @@ export async function getUserReferralDashboard(userIdOrUid: string) {
   const canWithdraw = isAssociate;
   const referralCode = referralUnlocked ? await ensureUserReferralCode(user.id) : '';
   const settings = await getOrCreateReferralSettings();
-  const { usersById, childrenByParent, paidByUserKey } = await computeDownlineMetricsMap();
+  const {
+    usersById,
+    childrenByParent,
+    paidByUserKey,
+    paidOrdersByUserKey,
+    maxPackagePaiseByUserKey,
+  } = await computeDownlineMetricsMap();
   const metrics = measureUserTeam(user.id, usersById, childrenByParent, paidByUserKey, Math.max(settings.maxLevels, 20));
 
   let sponsor: { name: string; referralCode: string } | null = null;
@@ -1217,38 +1237,150 @@ export async function getUserReferralDashboard(userIdOrUid: string) {
     .where(and(inArray(payments.userId, [String(user.id), user.uid]), eq(payments.status, 'paid')))
     .limit(1);
 
+  const getMemberOwnPaidPaise = (m: typeof users.$inferSelect): number => {
+    const byId = paidByUserKey.get(String(m.id)) || 0;
+    const byUid = m.uid && m.uid !== String(m.id) ? paidByUserKey.get(m.uid) || 0 : 0;
+    return byId + byUid;
+  };
+
+  const getMemberPaidOrdersCount = (m: typeof users.$inferSelect): number => {
+    const byId = paidOrdersByUserKey.get(String(m.id)) || 0;
+    const byUid = m.uid && m.uid !== String(m.id) ? paidOrdersByUserKey.get(m.uid) || 0 : 0;
+    return byId + byUid;
+  };
+
+  const getMemberMaxPackagePaise = (m: typeof users.$inferSelect): number => {
+    const byId = maxPackagePaiseByUserKey.get(String(m.id)) || 0;
+    const byUid = m.uid && m.uid !== String(m.id) ? maxPackagePaiseByUserKey.get(m.uid) || 0 : 0;
+    return Math.max(byId, byUid);
+  };
+
+  const getMemberTierFromMaxPaise = (maxPkgPaise: number): AccountTier => {
+    if (maxPkgPaise >= ASSOCIATE_UNLOCK_MIN_PACKAGE_PAISE) return 'associate';
+    if (maxPkgPaise >= STUDENT_UNLOCK_MIN_PACKAGE_PAISE) return 'student';
+    return 'none';
+  };
+
+  // Pre-compute subtree stats (cycle-safe memoization) for every member inside this user's downline
+  const subtreeStatsMemo = new Map<number, { subTeamSize: number; subTeamPaidPaise: number }>();
+  const allowedDownlineIds = new Set<number>([user.id]);
+  for (const ids of metrics.downlineByLevel.values()) {
+    for (const id of ids) allowedDownlineIds.add(id);
+  }
+
+  const computeSubtreeStats = (
+    nodeId: number,
+    pathVisited: Set<number>
+  ): { subTeamSize: number; subTeamPaidPaise: number } => {
+    const cached = subtreeStatsMemo.get(nodeId);
+    if (cached) return cached;
+    const childIds = childrenByParent.get(nodeId) || [];
+    let subTeamSize = 0;
+    let subTeamPaidPaise = 0;
+    for (const cid of childIds) {
+      if (pathVisited.has(cid) || !allowedDownlineIds.has(cid)) continue;
+      const childUser = usersById.get(cid);
+      if (!childUser) continue;
+      pathVisited.add(cid);
+      const childSub = computeSubtreeStats(cid, pathVisited);
+      subTeamSize += 1 + childSub.subTeamSize;
+      subTeamPaidPaise += getMemberOwnPaidPaise(childUser) + childSub.subTeamPaidPaise;
+    }
+    const result = { subTeamSize, subTeamPaidPaise };
+    subtreeStatsMemo.set(nodeId, result);
+    return result;
+  };
+
+  interface DownlineNodePayload {
+    id: number;
+    parentUserId: number;
+    parentName: string;
+    level: number;
+    name: string;
+    state: string;
+    institution: string;
+    referralCode: string;
+    accountTier: AccountTier;
+    currentRankTitle: string;
+    directsCount: number;
+    subTeamSize: number;
+    paidInr: number;
+    subTeamPaidInr: number;
+    highestPackageInr: number;
+    paidOrdersCount: number;
+    joinedAt: string;
+  }
+
+  const maxPopulatedLevel = Math.max(
+    settings.maxLevels,
+    ...Array.from(metrics.downlineByLevel.keys()),
+    0
+  );
+
   const teamByLevel: Array<{
     level: number;
     percent: number;
-    members: Array<{
-      id: number;
-      name: string;
-      state: string;
-      paidInr: number;
-      joinedAt: string;
-    }>;
+    isCommissionActive: boolean;
+    totalPaidInr: number;
+    activeMembersCount: number;
+    associateCount: number;
+    studentCount: number;
+    members: DownlineNodePayload[];
   }> = [];
 
-  for (let lvl = 1; lvl <= settings.maxLevels; lvl++) {
+  const downlineNodes: DownlineNodePayload[] = [];
+
+  for (let lvl = 1; lvl <= maxPopulatedLevel; lvl++) {
     const ids = metrics.downlineByLevel.get(lvl) || [];
-    const members = ids
+    if (lvl > settings.maxLevels && ids.length === 0) continue;
+
+    const members: DownlineNodePayload[] = ids
       .map((id) => usersById.get(id))
       .filter((m): m is NonNullable<typeof m> => Boolean(m))
       .map((m) => {
-        const paidPaise =
-          (paidByUserKey.get(String(m.id)) || 0) + (m.uid ? paidByUserKey.get(m.uid) || 0 : 0);
-        return {
+        const ownPaidPaise = getMemberOwnPaidPaise(m);
+        const maxPkgPaise = getMemberMaxPackagePaise(m);
+        const memberTier = getMemberTierFromMaxPaise(maxPkgPaise);
+        const ordersCount = getMemberPaidOrdersCount(m);
+        const subtree = computeSubtreeStats(m.id, new Set<number>([user.id, m.id]));
+        const parentId = m.referredByUserId ?? user.id;
+        const parentUser = usersById.get(parentId);
+        const directKids = (childrenByParent.get(m.id) || []).filter((cid) =>
+          allowedDownlineIds.has(cid)
+        ).length;
+
+        const node: DownlineNodePayload = {
           id: m.id,
+          parentUserId: parentId,
+          parentName: parentUser?.name || user.name,
+          level: lvl,
           name: m.name,
           state: m.state || 'India',
-          paidInr: Math.round(paidPaise / 100),
+          institution: m.institution || '',
+          referralCode: m.referralCode || '',
+          accountTier: memberTier,
+          currentRankTitle: m.currentRankTitle || 'Member',
+          directsCount: directKids,
+          subTeamSize: subtree.subTeamSize,
+          paidInr: Math.round(ownPaidPaise / 100),
+          subTeamPaidInr: Math.round(subtree.subTeamPaidPaise / 100),
+          highestPackageInr: Math.round(maxPkgPaise / 100),
+          paidOrdersCount: ordersCount,
           joinedAt: m.createdAt instanceof Date ? m.createdAt.toISOString() : String(m.createdAt),
         };
+        downlineNodes.push(node);
+        return node;
       });
 
+    const isCommissionActive = lvl <= settings.maxLevels;
     teamByLevel.push({
       level: lvl,
-      percent: Number(settings.levelPercents[lvl - 1] ?? 0),
+      percent: isCommissionActive ? Number(settings.levelPercents[lvl - 1] ?? 0) : 0,
+      isCommissionActive,
+      totalPaidInr: members.reduce((sum, item) => sum + item.paidInr, 0),
+      activeMembersCount: members.filter((item) => item.accountTier !== 'none').length,
+      associateCount: members.filter((item) => item.accountTier === 'associate').length,
+      studentCount: members.filter((item) => item.accountTier === 'student').length,
       members,
     });
   }
@@ -1331,6 +1463,7 @@ export async function getUserReferralDashboard(userIdOrUid: string) {
     );
 
   return {
+    rootUserId: user.id,
     accountTier,
     isAssociate,
     isStudentTier,
@@ -1372,6 +1505,7 @@ export async function getUserReferralDashboard(userIdOrUid: string) {
       : [],
     giftClaims: userGiftClaims,
     teamByLevel,
+    downlineNodes,
     rankRoadmap,
     withdrawals: userWithdrawals.map(mapWithdrawalRow),
     ledger: ledgerRows.map((row) => ({

@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { api } from '../lib/api';
 import { getReferralLevelTitle } from '../lib/referralLevels';
+import { DownlineTreeExplorer } from './DownlineTreeExplorer';
 import type {
   RankRewardTier,
   ReferralDashboardData,
@@ -67,7 +68,6 @@ export function RewardsReferralPage({
   const [bindMsg, setBindMsg] = useState('');
   const [bindError, setBindError] = useState('');
   const [binding, setBinding] = useState(false);
-  const [activeLevelTab, setActiveLevelTab] = useState<number>(1);
   const [wMethod, setWMethod] = useState<'upi' | 'bank'>('upi');
   const [wAmount, setWAmount] = useState('50');
   const [wUpiId, setWUpiId] = useState('');
@@ -1037,72 +1037,26 @@ export function RewardsReferralPage({
             )}
           </section>
 
-          {/* Multi-Level Team Viewer */}
-          <section className="stage-card p-5 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="stage-heading font-display text-base font-black">
-                  Team Network Breakdown (Up to Level {dashboard.config.maxLevels})
-                </h2>
-                <p className="text-xs text-[#b9c3ff]">
-                  Tap a level to inspect your team members and their paid quiz volume.
-                </p>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap gap-1.5">
-              {dashboard.teamByLevel.map((lvl) => (
-                <button
-                  key={lvl.level}
-                  type="button"
-                  onClick={() => setActiveLevelTab(lvl.level)}
-                  className={`min-h-[36px] px-3 py-1.5 rounded-xl text-xs font-mono font-bold transition-colors ${
-                    activeLevelTab === lvl.level
-                      ? 'stage-btn-gold'
-                      : 'bg-white/10 border border-white/15 text-white hover:bg-white/15'
-                  }`}
-                >
-                  {getReferralLevelTitle(lvl.level)} ({lvl.members.length}) · {lvl.percent}%
-                </button>
-              ))}
-            </div>
-
-            {(() => {
-              const currentLevelData =
-                dashboard.teamByLevel.find((l) => l.level === activeLevelTab) ?? dashboard.teamByLevel[0];
-              if (!currentLevelData || currentLevelData.members.length === 0) {
-                return (
-                  <div className="stage-subcard p-6 text-center text-xs text-[#b9c3ff]">
-                    No members in {getReferralLevelTitle(activeLevelTab)} yet.{' '}
-                    {isReferralUnlocked
-                      ? 'Share your referral link to grow your team!'
-                      : 'Purchase any ₹30, ₹50 or ₹100 package to unlock your referral link!'}
-                  </div>
-                );
-              }
-              return (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  {currentLevelData.members.map((m) => (
-                    <div
-                      key={m.id}
-                      className="stage-subcard p-3 flex items-center justify-between gap-2"
-                    >
-                      <div className="min-w-0">
-                        <p className="text-sm font-bold text-white truncate">{m.name}</p>
-                        <p className="text-[11px] text-[#b9c3ff] truncate">{m.state}</p>
-                      </div>
-                      <div className="text-right font-mono tabular-nums shrink-0">
-                        <p className="text-xs font-black text-[#4ade80]">₹{m.paidInr} Paid</p>
-                        <p className="text-[10px] text-[#b9c3ff]">
-                          {getReferralLevelTitle(currentLevelData.level)}
-                        </p>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              );
-            })()}
-          </section>
+          {/* Multi-Level Team & Genealogy Tree Explorer */}
+          <DownlineTreeExplorer
+            rootUser={{
+              id: dashboard.rootUserId ?? (Number(user.id) || 0),
+              name: user.name,
+              referralCode: dashboard.referralCode || user.referralCode,
+              accountTier: dashboard.accountTier,
+              currentRankTitle: dashboard.currentRankTitle || 'Member',
+              directReferralsCount: dashboard.directReferralsCount,
+              totalTeamSize: dashboard.totalTeamSize,
+              teamPaidVolumeInr: dashboard.teamPaidVolumeInr,
+              state: user.state,
+            }}
+            teamByLevel={dashboard.teamByLevel}
+            downlineNodes={dashboard.downlineNodes}
+            maxCommissionLevels={dashboard.config.maxLevels}
+            isReferralUnlocked={isReferralUnlocked}
+            loading={loading}
+            onUnlockClick={onUnlock100Package}
+          />
         </>
       )}
 

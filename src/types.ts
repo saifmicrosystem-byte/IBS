@@ -476,7 +476,39 @@ export interface WithdrawalRequest {
   reviewedAt?: string;
 }
 
+export interface DownlineMemberNode {
+  id: number;
+  parentUserId: number;
+  parentName: string;
+  level: number;
+  name: string;
+  state: string;
+  institution?: string;
+  referralCode?: string;
+  accountTier?: AccountTier;
+  currentRankTitle?: string;
+  directsCount?: number;
+  subTeamSize?: number;
+  paidInr: number;
+  subTeamPaidInr?: number;
+  highestPackageInr?: number;
+  paidOrdersCount?: number;
+  joinedAt: string;
+}
+
+export interface DownlineLevelGroup {
+  level: number;
+  percent: number;
+  isCommissionActive?: boolean;
+  totalPaidInr?: number;
+  activeMembersCount?: number;
+  associateCount?: number;
+  studentCount?: number;
+  members: DownlineMemberNode[];
+}
+
 export interface ReferralDashboardData {
+  rootUserId?: number;
   referralUnlocked: boolean;
   accountTier: AccountTier;
   isAssociate: boolean;
@@ -515,17 +547,8 @@ export interface ReferralDashboardData {
   giftClaims?: GiftClaimRequest[];
   thisMonthEarningInr?: number;
   totalIncomeShareEarnedInr?: number;
-  teamByLevel: Array<{
-    level: number;
-    percent: number;
-    members: Array<{
-      id: number;
-      name: string;
-      state: string;
-      paidInr: number;
-      joinedAt: string;
-    }>;
-  }>;
+  teamByLevel: DownlineLevelGroup[];
+  downlineNodes?: DownlineMemberNode[];
   rankRoadmap: RankRewardTier[];
   withdrawals?: WithdrawalRequest[];
   ledger: ReferralLedgerEntry[];

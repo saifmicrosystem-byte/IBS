@@ -9,6 +9,7 @@ import {
   Clock,
   Copy,
   Gift,
+  GitBranch,
   Lock,
   LogOut,
   Receipt,
@@ -22,6 +23,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import { DigitalAdmitCardModal, DigitalCertificateModal } from './CredentialModals';
+import { DownlineTreeExplorer } from './DownlineTreeExplorer';
 import refNavProfileImg from '../assets/images/ref_nav_profile.png';
 import refTrophy3Img from '../assets/images/ref_trophy_3.png';
 import refStatRewardsImg from '../assets/images/ref_stat_rewards.png';
@@ -61,7 +63,7 @@ interface AnalyticsPageProps {
   lastRealtimeTick: number;
 }
 
-type ProfileSectionTab = 'income' | 'performance' | 'activity';
+type ProfileSectionTab = 'income' | 'team' | 'performance' | 'activity';
 
 const AVATAR_POOL = [
   quizAvatar1Img,
@@ -679,7 +681,14 @@ export function AnalyticsPage({
             </p>
           </div>
 
-          <div className="ibs-ref-winbox border-[#2d9bff]/80 p-2 sm:p-3 text-center">
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('team');
+              document.getElementById('account-section-tabs')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }}
+            className="ibs-ref-winbox border-[#2d9bff]/80 p-2 sm:p-3 text-center hover:brightness-110 transition-all cursor-pointer"
+          >
             <p className="text-[10px] sm:text-xs font-semibold text-[#9fc5ff]">
               Team Members
             </p>
@@ -689,7 +698,10 @@ export function AnalyticsPage({
                 ({referral?.directReferralsCount ?? 0} dir)
               </span>
             </p>
-          </div>
+            <p className="text-[9.5px] font-bold text-[#ffd34d] mt-0.5">
+              View Downline &amp; Tree →
+            </p>
+          </button>
         </div>
       </section>
 
@@ -980,7 +992,7 @@ export function AnalyticsPage({
       </section>
 
       {/* 4. Interactive Section Filter Tabs (Matching Leaderboard Glowing Tabs) */}
-      <section aria-label="Profile Sections" className="grid grid-cols-3 gap-1.5 sm:gap-2.5">
+      <section id="account-section-tabs" aria-label="Profile Sections" className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 sm:gap-2.5">
         <button
           type="button"
           onClick={() => setActiveTab('income')}
@@ -990,6 +1002,17 @@ export function AnalyticsPage({
         >
           <Wallet className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
           <span className="truncate">Income &amp; Ledger</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('team')}
+          className={`ibs-lb-tab min-h-[44px] px-2 sm:px-3 py-1.5 flex items-center justify-center gap-1.5 text-[11px] sm:text-sm font-semibold whitespace-nowrap ${
+            activeTab === 'team' ? 'is-active' : ''
+          }`}
+        >
+          <GitBranch className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+          <span className="truncate">Downline &amp; Tree ({referral?.totalTeamSize ?? 0})</span>
         </button>
 
         <button
@@ -1121,6 +1144,28 @@ export function AnalyticsPage({
             </div>
           )}
         </section>
+      )}
+
+      {activeTab === 'team' && (
+        <DownlineTreeExplorer
+          rootUser={{
+            id: referral?.rootUserId ?? (Number(user.id) || 0),
+            name: user.name,
+            referralCode: myReferralCode || user.referralCode,
+            accountTier: accountTier,
+            currentRankTitle: activeRankTitle,
+            directReferralsCount: referral?.directReferralsCount ?? 0,
+            totalTeamSize: referral?.totalTeamSize ?? 0,
+            teamPaidVolumeInr: referral?.teamPaidVolumeInr ?? 0,
+            state: user.state,
+          }}
+          teamByLevel={referral?.teamByLevel ?? []}
+          downlineNodes={referral?.downlineNodes}
+          maxCommissionLevels={referral?.config.maxLevels ?? programInfo.levelPercents.length}
+          isReferralUnlocked={isReferralUnlocked}
+          loading={loading}
+          onUnlockClick={onUnlock100Package ?? onOpenRewards}
+        />
       )}
 
       {activeTab === 'performance' && (
