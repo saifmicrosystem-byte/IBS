@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { signOut } from 'firebase/auth';
 import { auth } from './lib/firebase';
-import { api, createRealtimeConnection, setAdminToken, setAuthToken } from './lib/api';
+import { api, createRealtimeConnection, getAuthToken, setAdminToken, setAuthToken } from './lib/api';
 import { Navbar } from './components/Navbar';
 import { AuthModal } from './components/AuthModal';
 import { CameraCheckModal } from './components/CameraCheckModal';
@@ -98,6 +98,31 @@ export default function App() {
       // ignore
     }
   }, [user]);
+
+  useEffect(() => {
+    const token = getAuthToken();
+    if (!token) return;
+    let cancelled = false;
+    void api.auth
+      .me()
+      .then((res) => {
+        if (cancelled) return;
+        setUser(res.user);
+        if (res.user.state) {
+          setSelectedState(res.user.state);
+        }
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        const status = (err as { status?: number })?.status;
+        if (status === 401 || status === 404) {
+          setAuthToken(null);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     void refreshCatalog();

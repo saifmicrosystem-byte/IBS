@@ -33,8 +33,21 @@ import type {
   WithdrawalRequest,
 } from '../types';
 
-// Keep student and admin JWT Bearer tokens strictly isolated in JS memory
-let memoryToken: string | null = null;
+// Persist student JWT token in localStorage so form/Google accounts stay signed in across reloads;
+// keep admin token strictly isolated in JS memory.
+const SCHOLAR_TOKEN_STORAGE_KEY = 'ibs_scholar_token';
+
+function readStoredScholarToken(): string | null {
+  try {
+    if (typeof window === 'undefined') return null;
+    const raw = window.localStorage.getItem(SCHOLAR_TOKEN_STORAGE_KEY);
+    return raw && raw.trim() ? raw.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+let memoryToken: string | null = readStoredScholarToken();
 let adminMemoryToken: string | null = null;
 const previewActorId: string =
   typeof window !== 'undefined' && typeof window.crypto?.randomUUID === 'function'
@@ -42,7 +55,19 @@ const previewActorId: string =
     : `pv${Date.now().toString(36)}`;
 
 export function setAuthToken(token: string | null): void {
-  memoryToken = token;
+  const clean = token && token.trim() ? token.trim() : null;
+  memoryToken = clean;
+  try {
+    if (typeof window !== 'undefined') {
+      if (clean) {
+        window.localStorage.setItem(SCHOLAR_TOKEN_STORAGE_KEY, clean);
+      } else {
+        window.localStorage.removeItem(SCHOLAR_TOKEN_STORAGE_KEY);
+      }
+    }
+  } catch {
+    // ignore storage restrictions
+  }
 }
 
 export function getAuthToken(): string | null {
@@ -82,7 +107,9 @@ async function requestWithToken<T>(
     });
     const data = (await res.json().catch(() => ({}))) as { error?: string } & T;
     if (!res.ok) {
-      throw new Error(data.error || `Request failed (${res.status})`);
+      const err = new Error(data.error || `Request failed (${res.status})`) as Error & { status?: number };
+      err.status = res.status;
+      throw err;
     }
     return data;
   } finally {
@@ -121,7 +148,7 @@ export const api = {
       });
     },
     firebaseSync(payload?: { state?: string; institution?: string; referralCode?: string }) {
-      return request<{ user: UserProfile }>('/api/auth/firebase', {
+      return request<{ token?: string; user: UserProfile }>('/api/auth/firebase', {
         method: 'POST',
         body: JSON.stringify(payload || {}),
       });

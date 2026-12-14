@@ -71,11 +71,24 @@ export function AuthModal({
         institution: institution || undefined,
         referralCode: referralCode.trim() || undefined,
       });
+      if (res.token) {
+        setAuthToken(res.token);
+      }
       if (res.user.state) onStateSelected?.(res.user.state);
       onAuthenticated(res.user);
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Google sign-in failed');
+      const code = (err as { code?: string })?.code || '';
+      const msg = err instanceof Error ? err.message : 'Google sign-in failed';
+      if (code === 'auth/unauthorized-domain' || msg.includes('auth/unauthorized-domain')) {
+        setError('Google Sign-In domain not authorized yet in Firebase Console. Use Email/Mobile Sign Up below or add this domain in Firebase Authorized Domains.');
+      } else if (code === 'auth/popup-closed-by-user') {
+        setError('Google sign-in window was closed before completing.');
+      } else if (code === 'auth/popup-blocked') {
+        setError('Popup was blocked by your browser. Please allow popups or use Email / Mobile form below.');
+      } else {
+        setError(msg);
+      }
     } finally {
       setLoading(false);
     }
@@ -206,8 +219,21 @@ export function AuthModal({
 
         <form onSubmit={handleSubmit} className="p-5 space-y-3.5">
           {error && (
-            <div className="p-3 rounded-xl bg-[#e03144]/25 border border-[#e03144] text-xs text-white font-semibold">
-              {error}
+            <div className="p-3 rounded-xl bg-[#e03144]/25 border border-[#e03144] text-xs text-white font-semibold space-y-1.5">
+              <p>{error}</p>
+              {mode === 'register' && error.toLowerCase().includes('already exists') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLoginIdentifier(email.trim() || phone.trim());
+                    setMode('login');
+                    setError('');
+                  }}
+                  className="underline text-[#ffd45a] font-bold hover:text-white cursor-pointer"
+                >
+                  Account already saved — Switch to Sign In →
+                </button>
+              )}
             </div>
           )}
 

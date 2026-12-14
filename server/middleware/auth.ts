@@ -29,8 +29,11 @@ export interface AuthenticatedRequest extends Request {
   user?: AuthPayload;
 }
 
-export function signAuthToken(payload: AuthPayload): string {
-  return jwt.sign(payload, env.jwtSecret, { expiresIn: '24h' });
+export function signAuthToken(
+  payload: AuthPayload,
+  expiresIn: jwt.SignOptions['expiresIn'] = '30d'
+): string {
+  return jwt.sign(payload, env.jwtSecret, { expiresIn });
 }
 
 export function verifyAuthToken(token: string): AuthPayload | null {

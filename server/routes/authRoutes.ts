@@ -142,7 +142,19 @@ router.post('/firebase', async (req, res) => {
       db.promoters.isUserPromoter(String(pgUser.id)),
     ]);
 
+    const token = signAuthToken(
+      {
+        userId: String(pgUser.id),
+        uid: pgUser.uid,
+        email: pgUser.email,
+        name: pgUser.name,
+        role: (pgUser.role === 'admin' ? 'admin' : 'student') as 'student' | 'admin',
+      },
+      '30d'
+    );
+
     res.json({
+      token,
       user: serializeUser({
         _id: String(pgUser.id),
         name: pgUser.name,
@@ -236,7 +248,8 @@ router.post('/register', async (req, res) => {
         isPromoter,
       }),
     });
-  } catch {
+  } catch (err) {
+    console.error('Register account error:', err);
     res.status(500).json({ error: 'Failed to create account' });
   }
 });
@@ -302,7 +315,8 @@ router.post('/login', async (req, res) => {
         isPromoter,
       }),
     });
-  } catch {
+  } catch (err) {
+    console.error('Login error:', err);
     res.status(500).json({ error: 'Authentication failed' });
   }
 });
@@ -385,15 +399,18 @@ router.post('/admin/claim', async (req, res) => {
       });
     }
 
-    const token = signAuthToken({
-      userId: adminUser._id,
-      email: adminUser.email,
-      name: adminUser.name,
-      role: 'admin',
-      adminType: 'super_admin',
-      adminPermissions: ALL_ADMIN_PERMISSIONS,
-      adminRoleLabel: 'Super Admin',
-    });
+    const token = signAuthToken(
+      {
+        userId: adminUser._id,
+        email: adminUser.email,
+        name: adminUser.name,
+        role: 'admin',
+        adminType: 'super_admin',
+        adminPermissions: ALL_ADMIN_PERMISSIONS,
+        adminRoleLabel: 'Super Admin',
+      },
+      '24h'
+    );
 
     res.status(201).json({
       token,
@@ -442,16 +459,19 @@ router.post('/admin/login', async (req, res) => {
 
       await db.subAdmins.touchLastLogin(subAdmin.id);
       const permissions = sanitizeAdminPermissions(subAdmin.permissions);
-      const token = signAuthToken({
-        userId: `subadmin:${subAdmin.id}`,
-        subAdminId: subAdmin.id,
-        email: subAdmin.email,
-        name: subAdmin.name,
-        role: 'admin',
-        adminType: 'sub_admin',
-        adminPermissions: permissions,
-        adminRoleLabel: subAdmin.roleLabel,
-      });
+      const token = signAuthToken(
+        {
+          userId: `subadmin:${subAdmin.id}`,
+          subAdminId: subAdmin.id,
+          email: subAdmin.email,
+          name: subAdmin.name,
+          role: 'admin',
+          adminType: 'sub_admin',
+          adminPermissions: permissions,
+          adminRoleLabel: subAdmin.roleLabel,
+        },
+        '24h'
+      );
 
       res.json({
         token,
@@ -503,15 +523,18 @@ router.post('/admin/login', async (req, res) => {
       });
     }
 
-    const token = signAuthToken({
-      userId: adminUser._id,
-      email: adminUser.email,
-      name: adminUser.name,
-      role: 'admin',
-      adminType: 'super_admin',
-      adminPermissions: ALL_ADMIN_PERMISSIONS,
-      adminRoleLabel: 'Super Admin',
-    });
+    const token = signAuthToken(
+      {
+        userId: adminUser._id,
+        email: adminUser.email,
+        name: adminUser.name,
+        role: 'admin',
+        adminType: 'super_admin',
+        adminPermissions: ALL_ADMIN_PERMISSIONS,
+        adminRoleLabel: 'Super Admin',
+      },
+      '24h'
+    );
 
     res.json({
       token,
