@@ -1274,10 +1274,38 @@ export const db = {
 
     async findByUser(userId: string): Promise<IPayment[]> {
       try {
+        const trimmed = String(userId || '').trim();
+        const numId = parseSerialId(trimmed);
+        const userRows =
+          numId !== null
+            ? await pgDb.select({ id: users.id, uid: users.uid, email: users.email }).from(users).where(eq(users.id, numId)).limit(1)
+            : await pgDb.select({ id: users.id, uid: users.uid, email: users.email }).from(users).where(eq(users.uid, trimmed)).limit(1);
+
+        const matchedUser = userRows[0];
+        if (!matchedUser) {
+          const rows = await pgDb
+            .select()
+            .from(payments)
+            .where(eq(payments.userId, trimmed))
+            .orderBy(desc(payments.createdAt));
+          return rows.map(mapPayment);
+        }
+
+        const keys = Array.from(
+          new Set([trimmed, String(matchedUser.id), String(matchedUser.uid || '').trim()].filter((k) => k.length > 0))
+        );
+        const cleanEmail = String(matchedUser.email || '').trim().toLowerCase();
         const rows = await pgDb
           .select()
           .from(payments)
-          .where(eq(payments.userId, userId))
+          .where(
+            cleanEmail
+              ? or(
+                  inArray(payments.userId, keys),
+                  sql`lower(trim(${payments.userEmail})) = ${cleanEmail}`
+                )
+              : inArray(payments.userId, keys)
+          )
           .orderBy(desc(payments.createdAt));
         return rows.map(mapPayment);
       } catch (err) {

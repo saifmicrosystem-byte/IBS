@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { and, desc, eq, gte, inArray, ne, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, ne, or, sql } from 'drizzle-orm';
 import { pgDb } from '../../src/db/index.ts';
 import {
   giftClaims,
@@ -268,56 +268,219 @@ export const STUDENT_UNLOCK_MIN_PACKAGE_PAISE = 3000; // ₹30
 export const REFERRAL_UNLOCK_MIN_PACKAGE_INR = 100;
 export const ASSOCIATE_UNLOCK_MIN_PACKAGE_PAISE = 10000; // ₹100
 
-export async function getUserAccountTier(user: {
-  id: number;
-  uid?: string | null;
-}): Promise<AccountTier> {
-  const userKeys = Array.from(
-    new Set([String(user.id), user.uid || ''].filter((k) => k.length > 0))
-  );
-  if (userKeys.length === 0) return 'none';
+const COMMISSION_PROOF_ENTRY_TYPES = [
+  'sponsor_income',
+  'referral_commission',
+  'student_referral_reward',
+] as const;
 
-  const rows = await pgDb
-    .select({
-      maxValuePaise: sql<number>`coalesce(max(${payments.amountInr} * 100 + coalesce(${payments.bonusUsedPaise}, 0)), 0)::bigint`,
-    })
-    .from(payments)
-    .where(
-      and(
-        inArray(payments.userId, userKeys),
-        eq(payments.status, 'paid'),
-        ne(payments.gateway, 'free_test')
-      )
-    );
+function computePaymentEffectivePackagePaise(row: {
+  amountInr: number;
+  bonusUsedPaise?: number | null;
+  gateway?: string | null;
+}): number {
+  const gateway = String(row.gateway || '').trim().toLowerCase();
+  if (gateway === 'free_test') return 0;
+  const cashPaidPaise = Math.max(0, Number(row.amountInr) || 0) * 100;
+  if (gateway === 'wallet_bonus') {
+    return cashPaidPaise;
+  }
+  const bonusUsedPaise = Math.max(0, Number(row.bonusUsedPaise) || 0);
+  return cashPaidPaise + bonusUsedPaise;
+}
 
-  const maxPaise = Number(rows[0]?.maxValuePaise || 0);
+function extractCommissionOrderKey(paymentOrderId: string | null | undefined, txKey: string): string {
+  const rawOrder = String(paymentOrderId || '').trim();
+  if (rawOrder) return rawOrder;
+  const rawTx = String(txKey || '').trim();
+  if (rawTx.startsWith('sponsor_')) return rawTx.slice('sponsor_'.length);
+  if (rawTx.startsWith('stu_ref_')) return rawTx.slice('stu_ref_'.length);
+  const commMatch = /^comm_(.+)_L\d+$/.exec(rawTx);
+  if (commMatch?.[1]) return commMatch[1];
+  return `tx_${rawTx}`;
+}
+
+function tierFromPackagePaise(maxPaise: number): AccountTier {
   if (maxPaise >= ASSOCIATE_UNLOCK_MIN_PACKAGE_PAISE) return 'associate';
   if (maxPaise >= STUDENT_UNLOCK_MIN_PACKAGE_PAISE) return 'student';
   return 'none';
 }
 
+export async function getUserAccountTier(user: {
+  id: number;
+  uid?: string | null;
+  email?: string | null;
+}): Promise<AccountTier> {
+  const userKeys = Array.from(
+    new Set([String(user.id), String(user.uid || '').trim()].filter((k) => k.length > 0))
+  );
+  const cleanEmail = String(user.email || '').trim().toLowerCase();
+
+  let resolvedEmail = cleanEmail;
+  if (!resolvedEmail && user.id) {
+    const [row] = await pgDb
+      .select({ email: users.email })
+      .from(users)
+      .where(eq(users.id, user.id))
+      .limit(1);
+    resolvedEmail = String(row?.email || '').trim().toLowerCase();
+  }
+
+  const identityCond =
+    userKeys.length > 0 && resolvedEmail
+      ? or(
+          inArray(payments.userId, userKeys),
+          sql`lower(trim(${payments.userEmail})) = ${resolvedEmail}`
+        )
+      : userKeys.length > 0
+      ? inArray(payments.userId, userKeys)
+      : resolvedEmail
+      ? sql`lower(trim(${payments.userEmail})) = ${resolvedEmail}`
+      : null;
+
+  const [payRows, commRows] = await Promise.all([
+    identityCond
+      ? pgDb
+          .select({
+            amountInr: payments.amountInr,
+            bonusUsedPaise: payments.bonusUsedPaise,
+            gateway: payments.gateway,
+          })
+          .from(payments)
+          .where(
+            and(
+              identityCond,
+              eq(payments.status, 'paid'),
+              ne(sql`coalesce(${payments.gateway}, '')`, 'free_test')
+            )
+          )
+      : Promise.resolve([]),
+    pgDb
+      .select({
+        maxBasePaise: sql<number>`coalesce(max(${referralCommissions.baseAmountPaise}), 0)::bigint`,
+      })
+      .from(referralCommissions)
+      .where(
+        and(
+          eq(referralCommissions.sourceUserId, user.id),
+          inArray(referralCommissions.entryType, [...COMMISSION_PROOF_ENTRY_TYPES]),
+          gte(referralCommissions.amountPaise, 1)
+        )
+      ),
+  ]);
+
+  let maxPaise = Number(commRows[0]?.maxBasePaise || 0);
+  for (const r of payRows) {
+    const val = computePaymentEffectivePackagePaise(r);
+    if (val > maxPaise) maxPaise = val;
+  }
+  return tierFromPackagePaise(maxPaise);
+}
+
 export async function getAllUserAccountTiersMap(): Promise<Map<string, AccountTier>> {
-  const rows = await pgDb
-    .select({
-      userId: payments.userId,
-      maxValuePaise: sql<number>`coalesce(max(${payments.amountInr} * 100 + coalesce(${payments.bonusUsedPaise}, 0)), 0)::bigint`,
-    })
-    .from(payments)
-    .where(and(eq(payments.status, 'paid'), ne(payments.gateway, 'free_test')))
-    .groupBy(payments.userId);
+  const [allUsers, paidRows, commRows] = await Promise.all([
+    pgDb
+      .select({
+        id: users.id,
+        uid: users.uid,
+        email: users.email,
+      })
+      .from(users),
+    pgDb
+      .select({
+        userId: payments.userId,
+        userEmail: payments.userEmail,
+        amountInr: payments.amountInr,
+        bonusUsedPaise: payments.bonusUsedPaise,
+        gateway: payments.gateway,
+      })
+      .from(payments)
+      .where(
+        and(
+          eq(payments.status, 'paid'),
+          ne(sql`coalesce(${payments.gateway}, '')`, 'free_test')
+        )
+      ),
+    pgDb
+      .select({
+        sourceUserId: referralCommissions.sourceUserId,
+        baseAmountPaise: referralCommissions.baseAmountPaise,
+      })
+      .from(referralCommissions)
+      .where(
+        and(
+          inArray(referralCommissions.entryType, [...COMMISSION_PROOF_ENTRY_TYPES]),
+          gte(referralCommissions.amountPaise, 1)
+        )
+      ),
+  ]);
+
+  const usersById = new Map<number, { id: number; uid: string; email: string }>();
+  const userIdByUid = new Map<string, number>();
+  const userIdByEmail = new Map<string, number>();
+
+  for (const u of allUsers) {
+    usersById.set(u.id, u);
+    const trimmedUid = String(u.uid || '').trim();
+    if (trimmedUid) userIdByUid.set(trimmedUid, u.id);
+    const cleanEmail = String(u.email || '').trim().toLowerCase();
+    if (cleanEmail) userIdByEmail.set(cleanEmail, u.id);
+  }
+
+  const maxPkgByCanonicalId = new Map<number, number>();
+  const maxPkgByRawKey = new Map<string, number>();
+
+  const bumpPkg = (canonicalId: number | null, rawKey: string, valPaise: number) => {
+    if (valPaise <= 0) return;
+    if (canonicalId !== null) {
+      const prev = maxPkgByCanonicalId.get(canonicalId) || 0;
+      if (valPaise > prev) maxPkgByCanonicalId.set(canonicalId, valPaise);
+    } else if (rawKey) {
+      const prev = maxPkgByRawKey.get(rawKey) || 0;
+      if (valPaise > prev) maxPkgByRawKey.set(rawKey, valPaise);
+    }
+  };
+
+  for (const r of paidRows) {
+    const trimmedUserId = String(r.userId || '').trim();
+    const cleanEmail = String(r.userEmail || '').trim().toLowerCase();
+    let canonicalId: number | null = null;
+    if (/^\d+$/.test(trimmedUserId)) {
+      const numId = Number(trimmedUserId);
+      if (usersById.has(numId)) canonicalId = numId;
+    }
+    if (canonicalId === null && trimmedUserId && userIdByUid.has(trimmedUserId)) {
+      canonicalId = userIdByUid.get(trimmedUserId)!;
+    }
+    if (canonicalId === null && cleanEmail && userIdByEmail.has(cleanEmail)) {
+      canonicalId = userIdByEmail.get(cleanEmail)!;
+    }
+    bumpPkg(canonicalId, trimmedUserId, computePaymentEffectivePackagePaise(r));
+  }
+
+  for (const c of commRows) {
+    if (usersById.has(c.sourceUserId)) {
+      bumpPkg(c.sourceUserId, '', Math.max(0, Number(c.baseAmountPaise) || 0));
+    }
+  }
 
   const map = new Map<string, AccountTier>();
-  for (const r of rows) {
-    const val = Number(r.maxValuePaise || 0);
-    const tier: AccountTier =
-      val >= ASSOCIATE_UNLOCK_MIN_PACKAGE_PAISE
-        ? 'associate'
-        : val >= STUDENT_UNLOCK_MIN_PACKAGE_PAISE
-        ? 'student'
-        : 'none';
-    const prev = map.get(r.userId);
+  for (const [id, maxPaise] of maxPkgByCanonicalId.entries()) {
+    const tier = tierFromPackagePaise(maxPaise);
+    if (tier === 'none') continue;
+    map.set(String(id), tier);
+    const u = usersById.get(id);
+    const trimmedUid = u ? String(u.uid || '').trim() : '';
+    if (trimmedUid) {
+      map.set(trimmedUid, tier);
+    }
+  }
+  for (const [rawKey, maxPaise] of maxPkgByRawKey.entries()) {
+    const tier = tierFromPackagePaise(maxPaise);
+    if (tier === 'none') continue;
+    const prev = map.get(rawKey);
     if (!prev || prev === 'none' || (prev === 'student' && tier === 'associate')) {
-      map.set(r.userId, tier);
+      map.set(rawKey, tier);
     }
   }
   return map;
@@ -593,12 +756,39 @@ export async function bindReferralByCode(
     return { bound: false, reason: 'A sponsor is already linked to this account' };
   }
 
-  const existingPaid = await pgDb
-    .select({ id: payments.id })
-    .from(payments)
-    .where(and(inArray(payments.userId, [String(targetUser.id), targetUser.uid]), eq(payments.status, 'paid')))
-    .limit(1);
-  if (existingPaid.length > 0) {
+  const userKeys = Array.from(
+    new Set([String(targetUser.id), String(targetUser.uid || '').trim()].filter((k) => k.length > 0))
+  );
+  const cleanEmail = String(targetUser.email || '').trim().toLowerCase();
+  const [existingPaid, existingComm] = await Promise.all([
+    pgDb
+      .select({ id: payments.id })
+      .from(payments)
+      .where(
+        and(
+          cleanEmail
+            ? or(
+                inArray(payments.userId, userKeys),
+                sql`lower(trim(${payments.userEmail})) = ${cleanEmail}`
+              )
+            : inArray(payments.userId, userKeys),
+          eq(payments.status, 'paid')
+        )
+      )
+      .limit(1),
+    pgDb
+      .select({ id: referralCommissions.id })
+      .from(referralCommissions)
+      .where(
+        and(
+          eq(referralCommissions.sourceUserId, targetUser.id),
+          inArray(referralCommissions.entryType, [...COMMISSION_PROOF_ENTRY_TYPES]),
+          gte(referralCommissions.amountPaise, 1)
+        )
+      )
+      .limit(1),
+  ]);
+  if (existingPaid.length > 0 || existingComm.length > 0) {
     return { bound: false, reason: 'Sponsor code can only be linked before your first paid quiz entry' };
   }
 
@@ -678,12 +868,46 @@ async function computeDownlineMetricsMap(maxDisplayLevels = 20): Promise<{
   paidOrdersByUserKey: Map<string, number>;
   maxPackagePaiseByUserKey: Map<string, number>;
 }> {
-  const allUsers = await pgDb.select().from(users);
+  const [allUsers, paidPaymentRows, commissionProofRows] = await Promise.all([
+    pgDb.select().from(users),
+    pgDb
+      .select({
+        userId: payments.userId,
+        userEmail: payments.userEmail,
+        orderId: payments.orderId,
+        amountInr: payments.amountInr,
+        bonusUsedPaise: payments.bonusUsedPaise,
+        gateway: payments.gateway,
+      })
+      .from(payments)
+      .where(eq(payments.status, 'paid')),
+    pgDb
+      .select({
+        sourceUserId: referralCommissions.sourceUserId,
+        paymentOrderId: referralCommissions.paymentOrderId,
+        baseAmountPaise: referralCommissions.baseAmountPaise,
+        txKey: referralCommissions.txKey,
+      })
+      .from(referralCommissions)
+      .where(
+        and(
+          inArray(referralCommissions.entryType, [...COMMISSION_PROOF_ENTRY_TYPES]),
+          gte(referralCommissions.amountPaise, 1)
+        )
+      ),
+  ]);
+
   const usersById = new Map<number, typeof users.$inferSelect>();
+  const userIdByUid = new Map<string, number>();
+  const userIdByEmail = new Map<string, number>();
   const childrenByParent = new Map<number, number[]>();
 
   for (const u of allUsers) {
     usersById.set(u.id, u);
+    const trimmedUid = String(u.uid || '').trim();
+    if (trimmedUid) userIdByUid.set(trimmedUid, u.id);
+    const cleanEmail = String(u.email || '').trim().toLowerCase();
+    if (cleanEmail) userIdByEmail.set(cleanEmail, u.id);
     if (u.referredByUserId) {
       const list = childrenByParent.get(u.referredByUserId) || [];
       list.push(u.id);
@@ -691,24 +915,85 @@ async function computeDownlineMetricsMap(maxDisplayLevels = 20): Promise<{
     }
   }
 
-  const paidRows = await pgDb
-    .select({
-      userId: payments.userId,
-      totalInr: sql<number>`coalesce(sum(${payments.amountInr}), 0)::int`,
-      ordersCount: sql<number>`count(*)::int`,
-      maxPackagePaise: sql<number>`coalesce(max(case when ${payments.gateway} <> 'free_test' then (${payments.amountInr} * 100 + coalesce(${payments.bonusUsedPaise}, 0)) else 0 end), 0)::bigint`,
-    })
-    .from(payments)
-    .where(eq(payments.status, 'paid'))
-    .groupBy(payments.userId);
+  const resolveCanonicalUserId = (
+    rawUserId?: string | null,
+    rawEmail?: string | null
+  ): number | null => {
+    const trimmedId = String(rawUserId || '').trim();
+    if (trimmedId) {
+      if (/^\d+$/.test(trimmedId)) {
+        const num = Number(trimmedId);
+        if (usersById.has(num)) return num;
+      }
+      if (userIdByUid.has(trimmedId)) {
+        return userIdByUid.get(trimmedId)!;
+      }
+    }
+    const cleanEmail = String(rawEmail || '').trim().toLowerCase();
+    if (cleanEmail && userIdByEmail.has(cleanEmail)) {
+      return userIdByEmail.get(cleanEmail)!;
+    }
+    return null;
+  };
 
   const paidByUserKey = new Map<string, number>();
   const paidOrdersByUserKey = new Map<string, number>();
   const maxPackagePaiseByUserKey = new Map<string, number>();
-  for (const p of paidRows) {
-    paidByUserKey.set(p.userId, (Number(p.totalInr) || 0) * 100);
-    paidOrdersByUserKey.set(p.userId, Number(p.ordersCount) || 0);
-    maxPackagePaiseByUserKey.set(p.userId, Number(p.maxPackagePaise) || 0);
+  const seenOrderIdsByUserId = new Map<number, Set<string>>();
+
+  for (const p of paidPaymentRows) {
+    const canonicalId = resolveCanonicalUserId(p.userId, p.userEmail);
+    const key = canonicalId !== null ? String(canonicalId) : String(p.userId || '').trim();
+    if (!key) continue;
+
+    const cashPaidPaise = Math.max(0, Number(p.amountInr) || 0) * 100;
+    const pkgPaise = computePaymentEffectivePackagePaise(p);
+
+    paidByUserKey.set(key, (paidByUserKey.get(key) || 0) + cashPaidPaise);
+    paidOrdersByUserKey.set(key, (paidOrdersByUserKey.get(key) || 0) + 1);
+    maxPackagePaiseByUserKey.set(
+      key,
+      Math.max(maxPackagePaiseByUserKey.get(key) || 0, pkgPaise)
+    );
+
+    if (canonicalId !== null && p.orderId) {
+      let seen = seenOrderIdsByUserId.get(canonicalId);
+      if (!seen) {
+        seen = new Set<string>();
+        seenOrderIdsByUserId.set(canonicalId, seen);
+      }
+      seen.add(String(p.orderId).trim());
+    }
+  }
+
+  // Fallback reconciliation from referral_commissions for any paid order whose payment row had UID drift/missing link
+  const missingOrdersByUser = new Map<number, Map<string, number>>();
+  for (const c of commissionProofRows) {
+    if (!usersById.has(c.sourceUserId)) continue;
+    const orderKey = extractCommissionOrderKey(c.paymentOrderId, c.txKey);
+    if (seenOrderIdsByUserId.get(c.sourceUserId)?.has(orderKey)) continue;
+
+    const basePaise = Math.max(0, Number(c.baseAmountPaise) || 0);
+    if (basePaise <= 0) continue;
+
+    let orderMap = missingOrdersByUser.get(c.sourceUserId);
+    if (!orderMap) {
+      orderMap = new Map<string, number>();
+      missingOrdersByUser.set(c.sourceUserId, orderMap);
+    }
+    orderMap.set(orderKey, Math.max(orderMap.get(orderKey) || 0, basePaise));
+  }
+
+  for (const [sourceUserId, orderMap] of missingOrdersByUser.entries()) {
+    const key = String(sourceUserId);
+    for (const basePaise of orderMap.values()) {
+      paidByUserKey.set(key, (paidByUserKey.get(key) || 0) + basePaise);
+      paidOrdersByUserKey.set(key, (paidOrdersByUserKey.get(key) || 0) + 1);
+      maxPackagePaiseByUserKey.set(
+        key,
+        Math.max(maxPackagePaiseByUserKey.get(key) || 0, basePaise)
+      );
+    }
   }
 
   void maxDisplayLevels;
@@ -745,9 +1030,7 @@ function measureUserTeam(
 
       const member = usersById.get(memberId);
       if (member) {
-        const bySerial = paidByUserKey.get(String(member.id)) || 0;
-        const byUid = member.uid ? paidByUserKey.get(member.uid) || 0 : 0;
-        teamPaidVolumePaise += bySerial + byUid;
+        teamPaidVolumePaise += paidByUserKey.get(String(member.id)) || 0;
       }
 
       const kids = childrenByParent.get(memberId);
@@ -1231,34 +1514,22 @@ export async function getUserReferralDashboard(userIdOrUid: string) {
     }
   }
 
-  const existingPaidOrders = await pgDb
-    .select({ id: payments.id })
-    .from(payments)
-    .where(and(inArray(payments.userId, [String(user.id), user.uid]), eq(payments.status, 'paid')))
-    .limit(1);
-
   const getMemberOwnPaidPaise = (m: typeof users.$inferSelect): number => {
-    const byId = paidByUserKey.get(String(m.id)) || 0;
-    const byUid = m.uid && m.uid !== String(m.id) ? paidByUserKey.get(m.uid) || 0 : 0;
-    return byId + byUid;
+    return paidByUserKey.get(String(m.id)) || 0;
   };
 
   const getMemberPaidOrdersCount = (m: typeof users.$inferSelect): number => {
-    const byId = paidOrdersByUserKey.get(String(m.id)) || 0;
-    const byUid = m.uid && m.uid !== String(m.id) ? paidOrdersByUserKey.get(m.uid) || 0 : 0;
-    return byId + byUid;
+    return paidOrdersByUserKey.get(String(m.id)) || 0;
   };
 
   const getMemberMaxPackagePaise = (m: typeof users.$inferSelect): number => {
-    const byId = maxPackagePaiseByUserKey.get(String(m.id)) || 0;
-    const byUid = m.uid && m.uid !== String(m.id) ? maxPackagePaiseByUserKey.get(m.uid) || 0 : 0;
-    return Math.max(byId, byUid);
+    return maxPackagePaiseByUserKey.get(String(m.id)) || 0;
   };
 
+  const hasAnyPaidOrder = getMemberPaidOrdersCount(user) > 0;
+
   const getMemberTierFromMaxPaise = (maxPkgPaise: number): AccountTier => {
-    if (maxPkgPaise >= ASSOCIATE_UNLOCK_MIN_PACKAGE_PAISE) return 'associate';
-    if (maxPkgPaise >= STUDENT_UNLOCK_MIN_PACKAGE_PAISE) return 'student';
-    return 'none';
+    return tierFromPackagePaise(maxPkgPaise);
   };
 
   // Pre-compute subtree stats (cycle-safe memoization) for every member inside this user's downline
@@ -1483,7 +1754,7 @@ export async function getUserReferralDashboard(userIdOrUid: string) {
     totalTeamSize: metrics.teamSize,
     teamPaidVolumeInr,
     sponsor,
-    canBindReferralOnce: !user.referredByUserId && existingPaidOrders.length === 0,
+    canBindReferralOnce: !user.referredByUserId && !hasAnyPaidOrder,
     config: {
       enabled: settings.enabled,
       maxLevels: settings.maxLevels,
