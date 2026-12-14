@@ -7,8 +7,11 @@ import {
   CheckCircle2,
   Download,
   Edit3,
+  Eye,
+  EyeOff,
   FileSpreadsheet,
   Gift,
+  KeyRound,
   LogOut,
   Package,
   Plus,
@@ -34,6 +37,7 @@ import type {
   AdminLeaderboardsResponse,
   AdminPermissionKey,
   AdminReferralOverviewData,
+  AdminStudentUserRecord,
   AdminTransactionReportData,
   Contest,
   DifficultyLevel,
@@ -80,6 +84,7 @@ const ADMIN_PERMISSION_META: Array<{
   { key: 'reports', label: 'Daily Reports', desc: 'View financial & entry reports and export CSV' },
   { key: 'promoters', label: 'Promoter Passes', desc: 'Grant or pause unlimited free paid exam hall passes' },
   { key: 'studyhub', label: 'Alerts & Batches', desc: 'Manage scholarship alerts and school batches' },
+  { key: 'students', label: 'Students & Passwords', desc: 'Search students and reset user login passwords' },
   { key: 'overview', label: 'Dashboard Metrics', desc: 'View total revenue, seats, and live telemetry cards' },
 ];
 
@@ -140,7 +145,7 @@ export function AdminDashboard({
   const [authError, setAuthError] = useState('');
   const [authLoading, setAuthLoading] = useState(false);
 
-  const [tab, setTab] = useState<'questions' | 'contests' | 'leaderboards' | 'payments' | 'referrals' | 'promoters' | 'reports' | 'studyhub' | 'subadmins' | 'overview'>('questions');
+  const [tab, setTab] = useState<'questions' | 'contests' | 'leaderboards' | 'payments' | 'referrals' | 'promoters' | 'reports' | 'studyhub' | 'students' | 'subadmins' | 'overview'>('questions');
   const [overview, setOverview] = useState<{
     metrics: {
       totalQuestions: number;
@@ -291,6 +296,16 @@ export function AdminDashboard({
   const [editSaRoleLabel, setEditSaRoleLabel] = useState('');
   const [editSaPerms, setEditSaPerms] = useState<AdminPermissionKey[]>([]);
   const [editSaPasscode, setEditSaPasscode] = useState('');
+
+  const [studentUsers, setStudentUsers] = useState<AdminStudentUserRecord[]>([]);
+  const [studentTotalCount, setStudentTotalCount] = useState(0);
+  const [studentSearch, setStudentSearch] = useState('');
+  const [studentLoading, setStudentLoading] = useState(false);
+  const [resetTargetUser, setResetTargetUser] = useState<AdminStudentUserRecord | null>(null);
+  const [resetNewPassword, setResetNewPassword] = useState('');
+  const [resetConfirmPassword, setResetConfirmPassword] = useState('');
+  const [showResetPwd, setShowResetPwd] = useState(false);
+  const [savingStudentPwd, setSavingStudentPwd] = useState(false);
 
   const isAdmin = user?.role === 'admin';
   const isSuperAdmin = isAdmin && (user?.adminType ?? 'super_admin') === 'super_admin';
@@ -460,6 +475,20 @@ export function AdminDashboard({
     }
   }, [isAdmin, hasPerm, lbContestId, lbLevel, lbBatch]);
 
+  const loadStudentsList = useCallback(async () => {
+    if (!isAdmin || !hasPerm('students')) return;
+    setStudentLoading(true);
+    try {
+      const res = await api.admin.listUsers(studentSearch);
+      setStudentUsers(res.users);
+      setStudentTotalCount(res.totalCount);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to load student accounts');
+    } finally {
+      setStudentLoading(false);
+    }
+  }, [isAdmin, hasPerm, studentSearch]);
+
   useEffect(() => {
     void loadAdminData();
   }, [loadAdminData]);
@@ -471,6 +500,10 @@ export function AdminDashboard({
   useEffect(() => {
     void loadAdminLeaderboards();
   }, [loadAdminLeaderboards]);
+
+  useEffect(() => {
+    void loadStudentsList();
+  }, [loadStudentsList]);
 
   async function handleAdminAuth(e: FormEvent) {
     e.preventDefault();
@@ -1124,6 +1157,39 @@ export function AdminDashboard({
     }
   }
 
+  async function handleResetStudentPassword(e: FormEvent) {
+    e.preventDefault();
+    if (!resetTargetUser) return;
+    if (resetNewPassword.length < 6) {
+      setActionError('Naya password kam se kam 6 characters ka hona chahiye.');
+      return;
+    }
+    if (resetNewPassword !== resetConfirmPassword) {
+      setActionError('Dono password match nahi kar rahe. Dobara check karein.');
+      return;
+    }
+    setActionError('');
+    setActionMsg('');
+    setSavingStudentPwd(true);
+    try {
+      const res = await api.admin.resetUserPassword(resetTargetUser.id, resetNewPassword);
+      setStudentUsers((prev) =>
+        prev.map((u) => (u.id === resetTargetUser.id ? { ...u, hasPassword: true } : u))
+      );
+      setActionMsg(
+        `${res.user.name} (${res.user.phone || res.user.email}) ka login password successfully change ho gaya.`
+      );
+      setResetTargetUser(null);
+      setResetNewPassword('');
+      setResetConfirmPassword('');
+      setShowResetPwd(false);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to update student password');
+    } finally {
+      setSavingStudentPwd(false);
+    }
+  }
+
   function getIstTodayStr(offsetDays = 0): string {
     const dt = new Date(Date.now() + offsetDays * 86400000);
     const parts = new Intl.DateTimeFormat('en-GB', {
@@ -1341,6 +1407,12 @@ export function AdminDashboard({
     if (hasPerm('studyhub')) {
       list.push({ id: 'studyhub', label: '🔔 Alerts & Batches' });
     }
+    if (hasPerm('students')) {
+      list.push({
+        id: 'students',
+        label: studentTotalCount > 0 ? `👤 Students (${studentTotalCount})` : '👤 Students',
+      });
+    }
     if (isSuperAdmin) {
       list.push({
         id: 'subadmins',
@@ -1351,7 +1423,7 @@ export function AdminDashboard({
       list.push({ id: 'overview', label: 'Metrics' });
     }
     return list;
-  }, [hasPerm, isSuperAdmin, lbData, referralOverview, payments, withdrawals, promotersList, subAdminsList]);
+  }, [hasPerm, isSuperAdmin, lbData, referralOverview, payments, withdrawals, promotersList, studentTotalCount, subAdminsList]);
 
   useEffect(() => {
     if (!isAdmin || availableTabs.length === 0) return;
@@ -4935,6 +5007,191 @@ export function AdminDashboard({
                     className="stage-btn-gold min-h-[40px] px-5 py-2 text-xs font-black disabled:opacity-60"
                   >
                     {savingSa ? 'Saving...' : 'Save Permissions'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
+        </div>
+      )}
+
+      {tab === 'students' && (
+        <div className="stage-card p-5 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 className="stage-heading font-display text-lg font-black flex items-center gap-2">
+                <Users className="w-5 h-5 text-[#ffd45a]" />
+                Student Directory &amp; Password Reset
+              </h2>
+              <p className="text-xs text-[#cbd5ff]">
+                Kisi bhi student ko Name, Email, Mobile number, ya Referral code se search karke unka naya password set karein.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void loadStudentsList()}
+              disabled={studentLoading}
+              className="stage-btn min-h-[38px] px-3.5 py-1.5 text-xs inline-flex items-center gap-1.5 self-start sm:self-auto"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${studentLoading ? 'animate-spin' : ''}`} />
+              Refresh
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative flex-1 min-w-[220px]">
+              <Search className="w-4 h-4 text-[#b9c3ff] absolute left-3 top-3" />
+              <input
+                type="text"
+                value={studentSearch}
+                onChange={(e) => setStudentSearch(e.target.value)}
+                placeholder="Search by Name, Email, 10-digit Mobile, or Referral Code..."
+                className="stage-input pl-9 pr-3 py-2 text-xs w-full min-h-[40px]"
+              />
+            </div>
+            <span className="text-xs font-mono text-[#ffd45a] px-3 py-2 rounded-xl bg-white/5 border border-white/10">
+              Showing {studentUsers.length} of {studentTotalCount} students
+            </span>
+          </div>
+
+          {studentUsers.length === 0 ? (
+            <div className="stage-subcard p-6 text-center text-xs text-[#b9c3ff]">
+              {studentLoading ? 'Loading student accounts...' : 'Koi matching student account nahi mila.'}
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              {studentUsers.map((st) => (
+                <div
+                  key={st.id}
+                  className="stage-subcard p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                >
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-black text-white">{st.name}</span>
+                      <span className="text-[11px] font-mono text-[#b9c3ff]">ID #{st.id}</span>
+                      {st.hasPassword ? (
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-[#1faa59]/25 border border-[#4ade80]/50 text-[#86efac]">
+                          Password Set
+                        </span>
+                      ) : (
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-[#f59e0b]/20 border border-[#fbbf24]/50 text-[#fde68a]">
+                          Google Only (No Password)
+                        </span>
+                      )}
+                      {st.referralCode && (
+                        <span className="text-[10px] font-mono text-[#7dd3fc]">
+                          Ref: {st.referralCode}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-[#cbd5ff]">
+                      <span>{st.email}</span>
+                      {st.phone && <span className="font-mono text-[#ffd45a]">{st.phone}</span>}
+                      {st.state && <span className="text-[#93c5fd]">{st.state}</span>}
+                    </div>
+                    <div className="text-[11px] text-[#93c5fd] font-mono">
+                      Cash Wallet: ₹{st.walletBalanceInr.toFixed(2)} · Bonus Coins: ₹{st.bonusBalanceInr.toFixed(2)}
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setResetTargetUser(st);
+                      setResetNewPassword('');
+                      setResetConfirmPassword('');
+                      setShowResetPwd(false);
+                      setActionError('');
+                    }}
+                    className="stage-btn-gold min-h-[38px] px-3.5 py-2 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 shrink-0"
+                  >
+                    <KeyRound className="w-3.5 h-3.5" />
+                    Change Password
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {resetTargetUser && (
+            <div className="fixed inset-0 z-50 bg-[#050a3a]/85 backdrop-blur-sm flex items-center justify-center p-4">
+              <form
+                onSubmit={handleResetStudentPassword}
+                className="stage-card w-full max-w-md p-5 space-y-4"
+              >
+                <div>
+                  <h3 className="stage-heading font-display text-lg font-black flex items-center gap-2">
+                    <KeyRound className="w-5 h-5 text-[#ffd45a]" />
+                    Set New Student Password
+                  </h3>
+                  <p className="text-xs text-[#cbd5ff] mt-1">
+                    Student: <strong className="text-white">{resetTargetUser.name}</strong>
+                    <br />
+                    Login ID: <span className="font-mono text-[#ffd45a]">{resetTargetUser.email}</span>
+                    {resetTargetUser.phone ? ` / ${resetTargetUser.phone}` : ''}
+                  </p>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-[#ffd45a] mb-1">
+                    New Password (min 6 characters)
+                  </label>
+                  <div className="relative">
+                    <input
+                      type={showResetPwd ? 'text' : 'password'}
+                      required
+                      minLength={6}
+                      maxLength={100}
+                      value={resetNewPassword}
+                      onChange={(e) => setResetNewPassword(e.target.value)}
+                      placeholder="Enter new password"
+                      className="stage-input w-full pl-3 pr-10 py-2.5 text-sm"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowResetPwd((v) => !v)}
+                      aria-label={showResetPwd ? 'Hide password' : 'Show password'}
+                      className="absolute right-2.5 top-2.5 text-[#cbd5ff] hover:text-white p-1"
+                    >
+                      {showResetPwd ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-[#ffd45a] mb-1">
+                    Confirm New Password
+                  </label>
+                  <input
+                    type={showResetPwd ? 'text' : 'password'}
+                    required
+                    minLength={6}
+                    maxLength={100}
+                    value={resetConfirmPassword}
+                    onChange={(e) => setResetConfirmPassword(e.target.value)}
+                    placeholder="Re-enter new password"
+                    className="stage-input w-full px-3 py-2.5 text-sm"
+                  />
+                </div>
+
+                <div className="flex justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setResetTargetUser(null);
+                      setResetNewPassword('');
+                      setResetConfirmPassword('');
+                    }}
+                    className="stage-btn min-h-[40px] px-4 py-2 text-xs"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingStudentPwd}
+                    className="stage-btn-gold min-h-[40px] px-5 py-2 text-xs font-black disabled:opacity-60"
+                  >
+                    {savingStudentPwd ? 'Updating...' : 'Update Password'}
                   </button>
                 </div>
               </form>

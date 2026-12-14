@@ -13,6 +13,7 @@ export type AdminPermissionKey =
   | 'reports'
   | 'promoters'
   | 'studyhub'
+  | 'students'
   | 'overview';
 
 export interface UserProfile {
@@ -803,6 +804,20 @@ export interface SubAdminRecord {
   isActive: boolean;
   addedBy: string;
   lastLoginAt: string | null;
+  createdAt: string;
+}
+
+export interface AdminStudentUserRecord {
+  id: string;
+  name: string;
+  email: string;
+  phone: string;
+  state: string;
+  institution: string;
+  referralCode: string;
+  walletBalanceInr: number;
+  bonusBalanceInr: number;
+  hasPassword: boolean;
   createdAt: string;
 }
 

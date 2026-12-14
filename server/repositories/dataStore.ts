@@ -389,6 +389,21 @@ export const db = {
         throw wrapDbError('users.listAll', err);
       }
     },
+
+    async updatePasswordHash(id: string, passwordHash: string): Promise<IUser | null> {
+      try {
+        const numId = parseSerialId(id);
+        if (numId === null) return null;
+        const rows = await pgDb
+          .update(users)
+          .set({ passwordHash })
+          .where(eq(users.id, numId))
+          .returning();
+        return rows[0] ? mapUser(rows[0]) : null;
+      } catch (err) {
+        throw wrapDbError('users.updatePasswordHash', err);
+      }
+    },
   },
 
   questions: {

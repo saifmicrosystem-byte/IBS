@@ -9,6 +9,7 @@ export const ADMIN_PERMISSION_KEYS = [
   'reports',
   'promoters',
   'studyhub',
+  'students',
   'overview',
 ] as const;
 

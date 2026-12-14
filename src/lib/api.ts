@@ -3,6 +3,7 @@ import type {
   AdminLeaderboardsResponse,
   AdminPermissionKey,
   AdminReferralOverviewData,
+  AdminStudentUserRecord,
   AdminTransactionReportData,
   AdmitCardData,
   AnalyticsData,
@@ -728,6 +729,21 @@ export const api = {
           method: 'DELETE',
         }
       );
+    },
+    listUsers(search?: string) {
+      const qs = search && search.trim() ? `?search=${encodeURIComponent(search.trim())}` : '';
+      return adminRequest<{ totalCount: number; users: AdminStudentUserRecord[] }>(
+        `/api/admin/users${qs}`
+      );
+    },
+    resetUserPassword(userId: string, newPassword: string) {
+      return adminRequest<{
+        updated: boolean;
+        user: { id: string; name: string; email: string; phone: string; hasPassword: boolean };
+      }>(`/api/admin/users/${encodeURIComponent(userId)}/reset-password`, {
+        method: 'POST',
+        body: JSON.stringify({ newPassword }),
+      });
     },
   },
 

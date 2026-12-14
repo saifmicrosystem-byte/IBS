@@ -1551,4 +1551,100 @@ router.delete('/sub-admins/:id', requireSuperAdmin, async (req, res) => {
   }
 });
 
+// Student Directory & Admin Password Reset
+router.get('/users', requirePermission('students'), async (req, res) => {
+  try {
+    const rawSearch = typeof req.query.search === 'string' ? req.query.search.trim().toLowerCase() : '';
+    const allUsers = await db.users.listAll();
+    const students = allUsers.filter((u) => u.role !== 'admin');
+
+    const matched = rawSearch
+      ? students.filter((u) => {
+          const idMatch = u._id === rawSearch;
+          const nameMatch = u.name.toLowerCase().includes(rawSearch);
+          const emailMatch = u.email.toLowerCase().includes(rawSearch);
+          const phoneMatch = (u.phone || '').toLowerCase().includes(rawSearch);
+          const refMatch = (u.referralCode || '').toLowerCase().includes(rawSearch);
+          return idMatch || nameMatch || emailMatch || phoneMatch || refMatch;
+        })
+      : students;
+
+    const sorted = [...matched].sort(
+      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    );
+
+    res.json({
+      totalCount: students.length,
+      users: sorted.slice(0, 100).map((u) => ({
+        id: u._id,
+        name: u.name,
+        email: u.email,
+        phone: u.phone || '',
+        state: u.state || '',
+        institution: u.institution || '',
+        referralCode: u.referralCode || '',
+        walletBalanceInr: Number(((u.walletBalancePaise ?? 0) / 100).toFixed(2)),
+        bonusBalanceInr: Number(((u.bonusBalancePaise ?? 0) / 100).toFixed(2)),
+        hasPassword: Boolean(u.passwordHash),
+        createdAt: u.createdAt,
+      })),
+    });
+  } catch {
+    res.status(500).json({ error: 'Failed to load student accounts' });
+  }
+});
+
+router.post('/users/:id/reset-password', requirePermission('students'), async (req, res) => {
+  try {
+    const targetId = String(req.params.id || '').trim();
+    if (!targetId) {
+      res.status(400).json({ error: 'Valid student ID is required' });
+      return;
+    }
+
+    const body = sanitizeInput(req.body || {});
+    const schema = z.object({
+      newPassword: z
+        .string()
+        .min(6, 'Password must be at least 6 characters')
+        .max(100, 'Password must be at most 100 characters'),
+    });
+    const parsed = schema.safeParse(body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid password' });
+      return;
+    }
+
+    const target = await db.users.findById(targetId);
+    if (!target) {
+      res.status(404).json({ error: 'Student account not found' });
+      return;
+    }
+    if (target.role === 'admin') {
+      res.status(403).json({ error: 'Administrator passwords cannot be changed from student manager' });
+      return;
+    }
+
+    const passwordHash = await bcrypt.hash(parsed.data.newPassword, 10);
+    const updated = await db.users.updatePasswordHash(target._id, passwordHash);
+    if (!updated) {
+      res.status(404).json({ error: 'Student account not found' });
+      return;
+    }
+
+    res.json({
+      updated: true,
+      user: {
+        id: updated._id,
+        name: updated.name,
+        email: updated.email,
+        phone: updated.phone || '',
+        hasPassword: true,
+      },
+    });
+  } catch {
+    res.status(500).json({ error: 'Failed to update student password' });
+  }
+});
+
 export default router;
