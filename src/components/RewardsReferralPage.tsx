@@ -1054,6 +1054,7 @@ export function RewardsReferralPage({
             downlineNodes={dashboard.downlineNodes}
             maxCommissionLevels={dashboard.config.maxLevels}
             isReferralUnlocked={isReferralUnlocked}
+            incomeBreakdown={dashboard.incomeBreakdown}
             loading={loading}
             onUnlockClick={onUnlock100Package}
           />

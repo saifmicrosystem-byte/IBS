@@ -1163,6 +1163,7 @@ export function AnalyticsPage({
           downlineNodes={referral?.downlineNodes}
           maxCommissionLevels={referral?.config.maxLevels ?? programInfo.levelPercents.length}
           isReferralUnlocked={isReferralUnlocked}
+          incomeBreakdown={referral?.incomeBreakdown}
           loading={loading}
           onUnlockClick={onUnlock100Package ?? onOpenRewards}
         />

@@ -490,6 +490,7 @@ export interface DownlineMemberNode {
   directsCount?: number;
   subTeamSize?: number;
   paidInr: number;
+  earnedForYouInr?: number;
   subTeamPaidInr?: number;
   highestPackageInr?: number;
   paidOrdersCount?: number;
@@ -501,6 +502,7 @@ export interface DownlineLevelGroup {
   percent: number;
   isCommissionActive?: boolean;
   totalPaidInr?: number;
+  totalEarnedForYouInr?: number;
   activeMembersCount?: number;
   associateCount?: number;
   studentCount?: number;
@@ -520,6 +522,11 @@ export interface ReferralDashboardData {
   totalStudentRewardEarnedInr?: number;
   checkinDaysCount?: number;
   totalReferralEarnedInr: number;
+  incomeBreakdown?: {
+    activeDownlineIncomeInr: number;
+    deletedOrLegacyIncomeInr: number;
+    totalReferralEarnedInr: number;
+  };
   totalRankRewardInr: number;
   currentRankTitle: string;
   directReferralsCount: number;

@@ -449,12 +449,13 @@ export const db = {
           await tx.delete(subAdmins).where(eq(subAdmins.email, cleanEmail));
           await tx
             .delete(referralCommissions)
-            .where(
-              or(
-                eq(referralCommissions.beneficiaryUserId, numId),
-                eq(referralCommissions.sourceUserId, numId)
-              )
-            );
+            .where(eq(referralCommissions.beneficiaryUserId, numId));
+          await tx
+            .update(referralCommissions)
+            .set({
+              sourceUserName: `${target.name} (Deleted #${numId})`,
+            })
+            .where(eq(referralCommissions.sourceUserId, numId));
           await tx.delete(withdrawalRequests).where(eq(withdrawalRequests.userId, numId));
           await tx.delete(dailyCheckins).where(eq(dailyCheckins.userId, numId));
           await tx.delete(giftClaims).where(eq(giftClaims.userId, numId));

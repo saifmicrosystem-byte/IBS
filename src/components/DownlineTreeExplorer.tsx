@@ -34,6 +34,11 @@ interface DownlineTreeExplorerProps {
   downlineNodes?: DownlineMemberNode[];
   maxCommissionLevels: number;
   isReferralUnlocked: boolean;
+  incomeBreakdown?: {
+    activeDownlineIncomeInr: number;
+    deletedOrLegacyIncomeInr: number;
+    totalReferralEarnedInr: number;
+  };
   loading?: boolean;
   onUnlockClick?: () => void;
   initialViewMode?: 'levels' | 'tree';
@@ -85,6 +90,7 @@ export function DownlineTreeExplorer({
   downlineNodes,
   maxCommissionLevels,
   isReferralUnlocked,
+  incomeBreakdown,
   loading = false,
   onUnlockClick,
   initialViewMode = 'levels',
@@ -353,6 +359,7 @@ export function DownlineTreeExplorer({
                 </p>
                 <p className="text-[9.5px] text-[#93c5fd]">
                   Self {node.highestPackageInr ? `(₹${node.highestPackageInr} pkg)` : 'Paid'}
+                  {(node.earnedForYouInr ?? 0) > 0 ? ` · +₹${node.earnedForYouInr} earned` : ''}
                 </p>
               </div>
               <div>
@@ -419,7 +426,10 @@ export function DownlineTreeExplorer({
             <p className="text-xs font-extrabold text-white truncate">{node.name}</p>
             <p className="text-[10px] text-[#93c5fd] truncate">{node.state}</p>
             <div className="pt-1 border-t border-white/10 flex items-center justify-between font-mono text-[10px] tabular-nums">
-              <span className="text-[#4ade80] font-bold">₹{node.paidInr.toLocaleString('en-IN')}</span>
+              <span className="text-[#4ade80] font-bold">
+                ₹{node.paidInr.toLocaleString('en-IN')}
+                {(node.earnedForYouInr ?? 0) > 0 ? ` (+₹${node.earnedForYouInr})` : ''}
+              </span>
               <span className="text-[#ffd34d] font-bold">
                 {node.directsCount ?? kids.length}d / {node.subTeamSize ?? 0}t
               </span>
@@ -568,6 +578,16 @@ export function DownlineTreeExplorer({
             </p>
           </div>
         </div>
+
+        {incomeBreakdown && incomeBreakdown.deletedOrLegacyIncomeInr > 0 && (
+          <div className="px-3 sm:px-4 py-2 border-b border-[#6e96ff]/25 bg-[#091559]/75 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#fde68a]">
+            <span>
+              Income Reconciliation: <strong className="text-[#4ade80]">₹{incomeBreakdown.activeDownlineIncomeInr.toLocaleString('en-IN')}</strong> from active downline members shown below +{' '}
+              <strong className="text-[#ffd34d]">₹{incomeBreakdown.deletedOrLegacyIncomeInr.toLocaleString('en-IN')}</strong> from previously removed/deleted accounts or admin credits ={' '}
+              <strong className="text-white">₹{incomeBreakdown.totalReferralEarnedInr.toLocaleString('en-IN')}</strong> total referral income.
+            </span>
+          </div>
+        )}
 
         {/* Level Distribution Strip (Kitne log kis level me hai) */}
         <div className="p-3 sm:p-4 space-y-2.5 border-b border-[#6e96ff]/25">
@@ -786,6 +806,11 @@ export function DownlineTreeExplorer({
                                 {member.paidOrdersCount ?? 0} order{(member.paidOrdersCount ?? 0) === 1 ? '' : 's'}
                                 {member.highestPackageInr ? ` · Max ₹${member.highestPackageInr}` : ''}
                               </p>
+                              {(member.earnedForYouInr ?? 0) > 0 && (
+                                <p className="text-[10px] font-bold text-[#ffd34d]">
+                                  Your Income: +₹{member.earnedForYouInr}
+                                </p>
+                              )}
                             </td>
                             <td className="py-2.5 px-3 text-right font-mono tabular-nums">
                               <p className="font-extrabold text-[#ffd34d]">
@@ -856,6 +881,11 @@ export function DownlineTreeExplorer({
                             <p className="text-[10px] text-[#93c5fd]">
                               {member.highestPackageInr ? `Max ₹${member.highestPackageInr}` : 'Self Paid'}
                             </p>
+                            {(member.earnedForYouInr ?? 0) > 0 && (
+                              <p className="text-[10px] font-bold text-[#ffd34d]">
+                                +₹{member.earnedForYouInr} income
+                              </p>
+                            )}
                           </div>
                         </div>
 
@@ -1095,13 +1125,16 @@ export function DownlineTreeExplorer({
             </div>
 
             <div className="stage-subcard p-2.5 font-mono tabular-nums">
-              <p className="text-[10px] font-sans text-[#93c5fd]">Self Paid &amp; Package</p>
+              <p className="text-[10px] font-sans text-[#93c5fd]">Self Paid &amp; Your Income</p>
               <p className="text-sm font-extrabold text-[#4ade80] mt-0.5">
                 ₹{selectedMember.paidInr.toLocaleString('en-IN')}
               </p>
               <p className="text-[10px] text-[#cbd5ff]">
                 {selectedMember.paidOrdersCount ?? 0} order{(selectedMember.paidOrdersCount ?? 0) === 1 ? '' : 's'} · Max ₹
                 {(selectedMember.highestPackageInr ?? 0).toLocaleString('en-IN')}
+              </p>
+              <p className="text-[10px] font-bold text-[#ffd34d] mt-0.5">
+                Your Income: +₹{(selectedMember.earnedForYouInr ?? 0).toLocaleString('en-IN')}
               </p>
             </div>
 

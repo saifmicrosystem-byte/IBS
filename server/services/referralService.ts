@@ -350,7 +350,7 @@ export async function getUserAccountTier(user: {
           .where(
             and(
               identityCond,
-              eq(payments.status, 'paid'),
+              eq(sql`lower(trim(${payments.status}))`, 'paid'),
               ne(sql`coalesce(${payments.gateway}, '')`, 'free_test')
             )
           )
@@ -397,7 +397,7 @@ export async function getAllUserAccountTiersMap(): Promise<Map<string, AccountTi
       .from(payments)
       .where(
         and(
-          eq(payments.status, 'paid'),
+          eq(sql`lower(trim(${payments.status}))`, 'paid'),
           ne(sql`coalesce(${payments.gateway}, '')`, 'free_test')
         )
       ),
@@ -772,7 +772,7 @@ export async function bindReferralByCode(
                 sql`lower(trim(${payments.userEmail})) = ${cleanEmail}`
               )
             : inArray(payments.userId, userKeys),
-          eq(payments.status, 'paid')
+          eq(sql`lower(trim(${payments.status}))`, 'paid')
         )
       )
       .limit(1),
@@ -880,7 +880,7 @@ async function computeDownlineMetricsMap(maxDisplayLevels = 20): Promise<{
         gateway: payments.gateway,
       })
       .from(payments)
-      .where(eq(payments.status, 'paid')),
+      .where(eq(sql`lower(trim(${payments.status}))`, 'paid')),
     pgDb
       .select({
         sourceUserId: referralCommissions.sourceUserId,
@@ -1562,6 +1562,46 @@ export async function getUserReferralDashboard(userIdOrUid: string) {
     return result;
   };
 
+  const beneficiaryPositiveRows = await pgDb
+    .select({
+      sourceUserId: referralCommissions.sourceUserId,
+      entryType: referralCommissions.entryType,
+      amountPaise: referralCommissions.amountPaise,
+    })
+    .from(referralCommissions)
+    .where(
+      and(
+        eq(referralCommissions.beneficiaryUserId, user.id),
+        gte(referralCommissions.amountPaise, 1)
+      )
+    );
+
+  const earnedBySourceUserId = new Map<number, number>();
+  let activeDownlineCashPaise = 0;
+
+  for (const row of beneficiaryPositiveRows) {
+    if (
+      row.entryType === 'sponsor_income' ||
+      row.entryType === 'referral_commission' ||
+      row.entryType === 'income_override' ||
+      row.entryType === 'student_referral_reward'
+    ) {
+      earnedBySourceUserId.set(
+        row.sourceUserId,
+        (earnedBySourceUserId.get(row.sourceUserId) || 0) + (Number(row.amountPaise) || 0)
+      );
+    }
+    if (
+      (row.entryType === 'sponsor_income' ||
+        row.entryType === 'referral_commission' ||
+        row.entryType === 'income_override') &&
+      row.sourceUserId !== user.id &&
+      allowedDownlineIds.has(row.sourceUserId)
+    ) {
+      activeDownlineCashPaise += Number(row.amountPaise) || 0;
+    }
+  }
+
   interface DownlineNodePayload {
     id: number;
     parentUserId: number;
@@ -1576,6 +1616,7 @@ export async function getUserReferralDashboard(userIdOrUid: string) {
     directsCount: number;
     subTeamSize: number;
     paidInr: number;
+    earnedForYouInr: number;
     subTeamPaidInr: number;
     highestPackageInr: number;
     paidOrdersCount: number;
@@ -1593,6 +1634,7 @@ export async function getUserReferralDashboard(userIdOrUid: string) {
     percent: number;
     isCommissionActive: boolean;
     totalPaidInr: number;
+    totalEarnedForYouInr: number;
     activeMembersCount: number;
     associateCount: number;
     studentCount: number;
@@ -1619,6 +1661,7 @@ export async function getUserReferralDashboard(userIdOrUid: string) {
         const directKids = (childrenByParent.get(m.id) || []).filter((cid) =>
           allowedDownlineIds.has(cid)
         ).length;
+        const earnedForYouPaise = earnedBySourceUserId.get(m.id) || 0;
 
         const node: DownlineNodePayload = {
           id: m.id,
@@ -1634,6 +1677,7 @@ export async function getUserReferralDashboard(userIdOrUid: string) {
           directsCount: directKids,
           subTeamSize: subtree.subTeamSize,
           paidInr: Math.round(ownPaidPaise / 100),
+          earnedForYouInr: Number((earnedForYouPaise / 100).toFixed(2)),
           subTeamPaidInr: Math.round(subtree.subTeamPaidPaise / 100),
           highestPackageInr: Math.round(maxPkgPaise / 100),
           paidOrdersCount: ordersCount,
@@ -1649,6 +1693,9 @@ export async function getUserReferralDashboard(userIdOrUid: string) {
       percent: isCommissionActive ? Number(settings.levelPercents[lvl - 1] ?? 0) : 0,
       isCommissionActive,
       totalPaidInr: members.reduce((sum, item) => sum + item.paidInr, 0),
+      totalEarnedForYouInr: Number(
+        members.reduce((sum, item) => sum + item.earnedForYouInr, 0).toFixed(2)
+      ),
       activeMembersCount: members.filter((item) => item.accountTier !== 'none').length,
       associateCount: members.filter((item) => item.accountTier === 'associate').length,
       studentCount: members.filter((item) => item.accountTier === 'student').length,
@@ -1733,6 +1780,11 @@ export async function getUserReferralDashboard(userIdOrUid: string) {
       )
     );
 
+  const totalReferralEarnedInr = Number((user.totalReferralEarnedPaise / 100).toFixed(2));
+  const activeDownlineIncomeInr = Number((activeDownlineCashPaise / 100).toFixed(2));
+  const deletedOrLegacyIncomePaise = Math.max(0, user.totalReferralEarnedPaise - activeDownlineCashPaise);
+  const deletedOrLegacyIncomeInr = Number((deletedOrLegacyIncomePaise / 100).toFixed(2));
+
   return {
     rootUserId: user.id,
     accountTier,
@@ -1744,7 +1796,12 @@ export async function getUserReferralDashboard(userIdOrUid: string) {
     walletBalanceInr: Number((user.walletBalancePaise / 100).toFixed(2)),
     bonusBalanceInr: Number(((user.bonusBalancePaise ?? 0) / 100).toFixed(2)),
     checkinDaysCount: user.checkinDaysCount ?? 0,
-    totalReferralEarnedInr: Number((user.totalReferralEarnedPaise / 100).toFixed(2)),
+    totalReferralEarnedInr,
+    incomeBreakdown: {
+      activeDownlineIncomeInr,
+      deletedOrLegacyIncomeInr,
+      totalReferralEarnedInr,
+    },
     totalRankRewardInr: Number((user.totalRankRewardPaise / 100).toFixed(2)),
     totalStudentRewardEarnedInr: Number(((Number(studentRewardTotalsRow?.totalPaise) || 0) / 100).toFixed(2)),
     thisMonthEarningInr: Number(((Number(monthlyPrimaryRow?.totalPaise) || 0) / 100).toFixed(2)),
