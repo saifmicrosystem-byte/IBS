@@ -306,6 +306,14 @@ export function AdminDashboard({
   const [resetConfirmPassword, setResetConfirmPassword] = useState('');
   const [showResetPwd, setShowResetPwd] = useState(false);
   const [savingStudentPwd, setSavingStudentPwd] = useState(false);
+  const [deleteTargetUser, setDeleteTargetUser] = useState<AdminStudentUserRecord | null>(null);
+  const [deletingUser, setDeletingUser] = useState(false);
+  const [promoteTargetUser, setPromoteTargetUser] = useState<AdminStudentUserRecord | null>(null);
+  const [promoteRoleLabel, setPromoteRoleLabel] = useState('Deposit Approval Officer');
+  const [promotePerms, setPromotePerms] = useState<AdminPermissionKey[]>(['deposits']);
+  const [promoteUseExistingPwd, setPromoteUseExistingPwd] = useState(true);
+  const [promotePasscode, setPromotePasscode] = useState('');
+  const [promotingUser, setPromotingUser] = useState(false);
 
   const isAdmin = user?.role === 'admin';
   const isSuperAdmin = isAdmin && (user?.adminType ?? 'super_admin') === 'super_admin';
@@ -1187,6 +1195,62 @@ export function AdminDashboard({
       setActionError(err instanceof Error ? err.message : 'Failed to update student password');
     } finally {
       setSavingStudentPwd(false);
+    }
+  }
+
+  async function handleDeleteStudentUser() {
+    if (!deleteTargetUser) return;
+    setActionError('');
+    setActionMsg('');
+    setDeletingUser(true);
+    try {
+      const res = await api.admin.deleteUser(deleteTargetUser.id);
+      setStudentUsers((prev) => prev.filter((u) => u.id !== deleteTargetUser.id));
+      setStudentTotalCount((prev) => Math.max(0, prev - 1));
+      if (Array.isArray(res.subAdmins)) {
+        setSubAdminsList(res.subAdmins);
+      }
+      setActionMsg(`User "${deleteTargetUser.name}" (${deleteTargetUser.email}) aur unka saara record delete ho gaya.`);
+      setDeleteTargetUser(null);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to delete user');
+    } finally {
+      setDeletingUser(false);
+    }
+  }
+
+  async function handlePromoteUserToSubAdmin(e: FormEvent) {
+    e.preventDefault();
+    if (!promoteTargetUser) return;
+    if (promotePerms.length === 0) {
+      setActionError('Kam se kam 1 limited permission select karein.');
+      return;
+    }
+    const useExisting = promoteTargetUser.hasPassword && promoteUseExistingPwd;
+    if (!useExisting && promotePasscode.length < 6) {
+      setActionError('Sub-Admin passcode kam se kam 6 characters ka hona chahiye.');
+      return;
+    }
+    setActionError('');
+    setActionMsg('');
+    setPromotingUser(true);
+    try {
+      const res = await api.admin.makeUserSubAdmin(promoteTargetUser.id, {
+        roleLabel: promoteRoleLabel.trim() || 'Staff Admin',
+        permissions: promotePerms,
+        useExistingPassword: useExisting,
+        ...(useExisting ? {} : { passcode: promotePasscode }),
+      });
+      setSubAdminsList(res.subAdmins);
+      setActionMsg(
+        `"${res.subAdmin.name}" ab Sub-Admin (${res.subAdmin.roleLabel}) ban gaye hain! Ab wo /admin me Sub-Admin (Staff) se login karke sirf di gayi powers use kar sakte hain.`
+      );
+      setPromoteTargetUser(null);
+      setPromotePasscode('');
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to promote user to Sub-Admin');
+    } finally {
+      setPromotingUser(false);
     }
   }
 
@@ -5024,7 +5088,7 @@ export function AdminDashboard({
                 Student Directory &amp; Password Reset
               </h2>
               <p className="text-xs text-[#cbd5ff]">
-                Kisi bhi student ko Name, Email, Mobile number, ya Referral code se search karke unka naya password set karein.
+                Kisi bhi user ko search karke unka password change karein, account delete karein, ya unhe limited powers ke saath Sub-Admin banayein.
               </p>
             </div>
             <button
@@ -5060,56 +5124,126 @@ export function AdminDashboard({
             </div>
           ) : (
             <div className="space-y-2.5">
-              {studentUsers.map((st) => (
-                <div
-                  key={st.id}
-                  className="stage-subcard p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                >
-                  <div className="space-y-1 min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-sm font-black text-white">{st.name}</span>
-                      <span className="text-[11px] font-mono text-[#b9c3ff]">ID #{st.id}</span>
-                      {st.hasPassword ? (
-                        <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-[#1faa59]/25 border border-[#4ade80]/50 text-[#86efac]">
-                          Password Set
-                        </span>
-                      ) : (
-                        <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-[#f59e0b]/20 border border-[#fbbf24]/50 text-[#fde68a]">
-                          Google Only (No Password)
-                        </span>
-                      )}
-                      {st.referralCode && (
-                        <span className="text-[10px] font-mono text-[#7dd3fc]">
-                          Ref: {st.referralCode}
-                        </span>
-                      )}
+              {studentUsers.map((st) => {
+                const matchedSubAdmin = subAdminsList.find(
+                  (sa) => sa.email.toLowerCase() === st.email.toLowerCase()
+                );
+                return (
+                  <div
+                    key={st.id}
+                    className="stage-subcard p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
+                  >
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-black text-white">{st.name}</span>
+                        <span className="text-[11px] font-mono text-[#b9c3ff]">ID #{st.id}</span>
+                        {matchedSubAdmin && (
+                          <span
+                            className={`text-[10px] font-extrabold px-2 py-0.5 rounded border ${
+                              matchedSubAdmin.isActive
+                                ? 'bg-[#6366f1]/30 border-[#818cf8] text-[#e0e7ff]'
+                                : 'bg-[#f59e0b]/20 border-[#fbbf24]/50 text-[#fde68a]'
+                            }`}
+                          >
+                            🛡 Sub-Admin: {matchedSubAdmin.roleLabel}
+                            {!matchedSubAdmin.isActive ? ' (Paused)' : ''}
+                          </span>
+                        )}
+                        {st.hasPassword ? (
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-[#1faa59]/25 border border-[#4ade80]/50 text-[#86efac]">
+                            Password Set
+                          </span>
+                        ) : (
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-[#f59e0b]/20 border border-[#fbbf24]/50 text-[#fde68a]">
+                            Google Only (No Password)
+                          </span>
+                        )}
+                        {st.referralCode && (
+                          <span className="text-[10px] font-mono text-[#7dd3fc]">
+                            Ref: {st.referralCode}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-[#cbd5ff]">
+                        <span>{st.email}</span>
+                        {st.phone && <span className="font-mono text-[#ffd45a]">{st.phone}</span>}
+                        {st.state && <span className="text-[#93c5fd]">{st.state}</span>}
+                      </div>
+                      <div className="text-[11px] text-[#93c5fd] font-mono">
+                        Cash Wallet: ₹{st.walletBalanceInr.toFixed(2)} · Bonus Coins: ₹{st.bonusBalanceInr.toFixed(2)}
+                      </div>
                     </div>
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-[#cbd5ff]">
-                      <span>{st.email}</span>
-                      {st.phone && <span className="font-mono text-[#ffd45a]">{st.phone}</span>}
-                      {st.state && <span className="text-[#93c5fd]">{st.state}</span>}
-                    </div>
-                    <div className="text-[11px] text-[#93c5fd] font-mono">
-                      Cash Wallet: ₹{st.walletBalanceInr.toFixed(2)} · Bonus Coins: ₹{st.bonusBalanceInr.toFixed(2)}
+
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setResetTargetUser(st);
+                          setResetNewPassword('');
+                          setResetConfirmPassword('');
+                          setShowResetPwd(false);
+                          setActionError('');
+                        }}
+                        className="stage-btn-gold min-h-[38px] px-3 py-2 text-xs font-extrabold inline-flex items-center justify-center gap-1.5"
+                      >
+                        <KeyRound className="w-3.5 h-3.5" />
+                        Password
+                      </button>
+
+                      {isSuperAdmin && (
+                        <>
+                          {matchedSubAdmin ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingSa(matchedSubAdmin);
+                                setEditSaName(matchedSubAdmin.name);
+                                setEditSaRoleLabel(matchedSubAdmin.roleLabel);
+                                setEditSaPerms(matchedSubAdmin.permissions);
+                                setEditSaPasscode('');
+                                setTab('subadmins');
+                              }}
+                              className="stage-btn min-h-[38px] px-3 py-2 text-xs font-bold inline-flex items-center justify-center gap-1.5"
+                            >
+                              <Shield className="w-3.5 h-3.5 text-[#ffd45a]" />
+                              Edit Sub-Admin
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setPromoteTargetUser(st);
+                                setPromoteRoleLabel('Deposit Approval Officer');
+                                setPromotePerms(['deposits']);
+                                setPromoteUseExistingPwd(st.hasPassword);
+                                setPromotePasscode('');
+                                setActionError('');
+                              }}
+                              className="stage-btn min-h-[38px] px-3 py-2 text-xs font-bold inline-flex items-center justify-center gap-1.5 border-[#818cf8]/60"
+                            >
+                              <Shield className="w-3.5 h-3.5 text-[#93c5fd]" />
+                              Make Sub-Admin
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDeleteTargetUser(st);
+                              setActionError('');
+                            }}
+                            aria-label={`Delete ${st.name}`}
+                            className="min-h-[38px] px-3 py-2 rounded-xl bg-[#e03144]/20 border border-[#e03144]/60 text-[#ff8a98] hover:bg-[#e03144]/35 text-xs font-bold inline-flex items-center justify-center gap-1.5"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            Delete
+                          </button>
+                        </>
+                      )}
                     </div>
                   </div>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setResetTargetUser(st);
-                      setResetNewPassword('');
-                      setResetConfirmPassword('');
-                      setShowResetPwd(false);
-                      setActionError('');
-                    }}
-                    className="stage-btn-gold min-h-[38px] px-3.5 py-2 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 shrink-0"
-                  >
-                    <KeyRound className="w-3.5 h-3.5" />
-                    Change Password
-                  </button>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
 
@@ -5195,6 +5329,182 @@ export function AdminDashboard({
                   </button>
                 </div>
               </form>
+            </div>
+          )}
+
+          {promoteTargetUser && (
+            <div className="fixed inset-0 z-50 bg-[#050a3a]/85 backdrop-blur-sm flex items-center justify-center p-4">
+              <form
+                onSubmit={handlePromoteUserToSubAdmin}
+                className="stage-card w-full max-w-2xl max-h-[90dvh] overflow-y-auto p-5 space-y-4"
+              >
+                <div>
+                  <h3 className="stage-heading font-display text-lg font-black flex items-center gap-2">
+                    <Shield className="w-5 h-5 text-[#ffd45a]" />
+                    Make User Sub-Admin (Limited Powers)
+                  </h3>
+                  <p className="text-xs text-[#cbd5ff] mt-1">
+                    User: <strong className="text-white">{promoteTargetUser.name}</strong> ·{' '}
+                    <span className="font-mono text-[#ffd45a]">{promoteTargetUser.email}</span>
+                  </p>
+                </div>
+
+                <div>
+                  <p className="text-[11px] font-bold text-[#ffd45a] mb-1.5">Quick Role Presets</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {SUB_ADMIN_PRESETS.map((preset) => (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => {
+                          setPromoteRoleLabel(preset.roleTitle);
+                          setPromotePerms(preset.permissions);
+                        }}
+                        className="min-h-[34px] px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 border border-white/15 text-[11px] font-bold text-white"
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-[#ffd45a] mb-1">
+                    Role Title (Sub-Admin Ko Kya Naam Dikhe)
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={promoteRoleLabel}
+                    onChange={(e) => setPromoteRoleLabel(e.target.value)}
+                    placeholder="e.g. Deposit Approval Officer"
+                    className="stage-input w-full px-3 py-2 text-sm"
+                  />
+                </div>
+
+                <div className="space-y-2">
+                  <p className="text-[11px] font-bold text-[#ffd45a]">
+                    Limited Powers Select Karein ({promotePerms.length} selected)
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {ADMIN_PERMISSION_META.map((perm) => {
+                      const checked = promotePerms.includes(perm.key);
+                      return (
+                        <label
+                          key={perm.key}
+                          className={`rounded-xl p-2.5 border cursor-pointer flex items-start gap-2.5 ${
+                            checked
+                              ? 'bg-[#0e1e7a] border-[#ffd45a]'
+                              : 'bg-black/20 border-white/10'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleSaPerm(perm.key, promotePerms, setPromotePerms)}
+                            className="mt-0.5 accent-[#ffd45a]"
+                          />
+                          <span className="min-w-0">
+                            <span className="block text-xs font-bold text-white">{perm.label}</span>
+                            <span className="block text-[10.5px] text-[#b9c3ff]">{perm.desc}</span>
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="stage-subcard p-3 space-y-2.5">
+                  {promoteTargetUser.hasPassword && (
+                    <label className="flex items-center gap-2 text-xs text-white font-semibold cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={promoteUseExistingPwd}
+                        onChange={(e) => setPromoteUseExistingPwd(e.target.checked)}
+                        className="accent-[#ffd45a]"
+                      />
+                      User ka existing login password hi Sub-Admin passcode ke roop me use karein
+                    </label>
+                  )}
+
+                  {(!promoteTargetUser.hasPassword || !promoteUseExistingPwd) && (
+                    <div>
+                      <label className="block text-[11px] font-bold text-[#ffd45a] mb-1">
+                        Set Sub-Admin Passcode (min 6 characters)
+                      </label>
+                      <input
+                        type="password"
+                        required
+                        minLength={6}
+                        maxLength={100}
+                        value={promotePasscode}
+                        onChange={(e) => setPromotePasscode(e.target.value)}
+                        placeholder="Staff passcode for /admin login"
+                        className="stage-input w-full px-3 py-2 text-sm"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPromoteTargetUser(null);
+                      setPromotePasscode('');
+                    }}
+                    className="stage-btn min-h-[40px] px-4 py-2 text-xs"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={promotingUser}
+                    className="stage-btn-gold min-h-[40px] px-5 py-2 text-xs font-black disabled:opacity-60"
+                  >
+                    {promotingUser ? 'Assigning...' : 'Confirm Sub-Admin'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
+
+          {deleteTargetUser && (
+            <div className="fixed inset-0 z-50 bg-[#050a3a]/85 backdrop-blur-sm flex items-center justify-center p-4">
+              <div className="stage-card w-full max-w-md p-5 space-y-4 border-[#e03144]">
+                <div className="space-y-1.5">
+                  <h3 className="font-display text-lg font-black text-[#ff8a98] flex items-center gap-2">
+                    <Trash2 className="w-5 h-5" />
+                    Delete User Account?
+                  </h3>
+                  <p className="text-xs text-[#cbd5ff]">
+                    Aap <strong className="text-white">{deleteTargetUser.name}</strong> (
+                    <span className="font-mono text-[#ffd45a]">{deleteTargetUser.email}</span>
+                    {deleteTargetUser.phone ? ` · ${deleteTargetUser.phone}` : ''}) ko permanently delete karne ja rahe hain.
+                  </p>
+                  <p className="text-[11px] text-[#fca5a5] bg-[#e03144]/15 border border-[#e03144]/40 rounded-lg p-2.5">
+                    Iske saath unke exam attempts, payments, wallet history, aur agar wo Sub-Admin hain to unka Sub-Admin access bhi remove ho jayega. Ye action undo nahi ho sakta.
+                  </p>
+                </div>
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setDeleteTargetUser(null)}
+                    disabled={deletingUser}
+                    className="stage-btn min-h-[40px] px-4 py-2 text-xs"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleDeleteStudentUser()}
+                    disabled={deletingUser}
+                    className="min-h-[40px] px-5 py-2 rounded-xl bg-[#e03144] hover:bg-[#c81e32] text-white text-xs font-black disabled:opacity-60"
+                  >
+                    {deletingUser ? 'Deleting...' : 'Yes, Delete User'}
+                  </button>
+                </div>
+              </div>
             </div>
           )}
         </div>

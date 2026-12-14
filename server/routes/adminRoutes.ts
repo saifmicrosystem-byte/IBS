@@ -1647,4 +1647,117 @@ router.post('/users/:id/reset-password', requirePermission('students'), async (r
   }
 });
 
+router.delete('/users/:id', requireSuperAdmin, async (req, res) => {
+  try {
+    const targetId = String(req.params.id || '').trim();
+    if (!targetId) {
+      res.status(400).json({ error: 'Valid student ID is required' });
+      return;
+    }
+
+    const target = await db.users.findById(targetId);
+    if (!target) {
+      res.status(404).json({ error: 'Student account not found' });
+      return;
+    }
+    if (target.role === 'admin') {
+      res.status(403).json({ error: 'Administrator accounts cannot be deleted from student manager' });
+      return;
+    }
+
+    const result = await db.users.deleteById(target._id);
+    if (!result.deleted) {
+      res.status(404).json({ error: 'Student account not found' });
+      return;
+    }
+
+    const subAdminsList = await db.subAdmins.listAll();
+    res.json({
+      deleted: true,
+      deletedUserId: target._id,
+      subAdmins: subAdminsList,
+    });
+  } catch {
+    res.status(500).json({ error: 'Failed to delete student account' });
+  }
+});
+
+router.post('/users/:id/make-subadmin', requireSuperAdmin, async (req: AuthenticatedRequest, res) => {
+  try {
+    const targetId = String(req.params.id || '').trim();
+    if (!targetId) {
+      res.status(400).json({ error: 'Valid user ID is required' });
+      return;
+    }
+
+    const body = sanitizeInput(req.body || {});
+    const schema = z.object({
+      roleLabel: z.string().trim().min(2, 'Role title is required').max(60),
+      permissions: z.array(z.string()).min(1, 'Select at least 1 permission'),
+      passcode: z.string().max(100).optional(),
+      useExistingPassword: z.boolean().optional(),
+    });
+    const parsed = schema.safeParse(body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid sub-admin configuration' });
+      return;
+    }
+
+    const cleanPerms = sanitizeAdminPermissions(parsed.data.permissions);
+    if (cleanPerms.length === 0) {
+      res.status(400).json({ error: 'Select at least one valid permission' });
+      return;
+    }
+
+    const target = await db.users.findById(targetId);
+    if (!target) {
+      res.status(404).json({ error: 'User account not found' });
+      return;
+    }
+    if (target.role === 'admin') {
+      res.status(403).json({ error: 'This account is already an Administrator' });
+      return;
+    }
+
+    const cleanEmail = target.email.trim().toLowerCase();
+    const existingSa = await db.subAdmins.findByEmail(cleanEmail);
+    if (existingSa) {
+      res.status(409).json({ error: 'This user is already configured as a Sub-Admin. Edit their role in Sub-Admins.' });
+      return;
+    }
+
+    let passcodeHash = '';
+    if (parsed.data.useExistingPassword) {
+      if (!target.passwordHash) {
+        res.status(400).json({
+          error: 'This user signed up via Google only and has no password. Enter a new Sub-Admin passcode (min 6 characters).',
+        });
+        return;
+      }
+      passcodeHash = target.passwordHash;
+    } else {
+      const rawPass = typeof parsed.data.passcode === 'string' ? parsed.data.passcode : '';
+      if (rawPass.length < 6) {
+        res.status(400).json({ error: 'Sub-Admin passcode must be at least 6 characters' });
+        return;
+      }
+      passcodeHash = await bcrypt.hash(rawPass, 10);
+    }
+
+    const subAdmin = await db.subAdmins.create({
+      name: target.name,
+      email: cleanEmail,
+      passcodeHash,
+      roleLabel: parsed.data.roleLabel,
+      permissions: cleanPerms,
+      addedBy: req.user?.email || 'super_admin',
+    });
+
+    const list = await db.subAdmins.listAll();
+    res.status(201).json({ subAdmin, subAdmins: list });
+  } catch {
+    res.status(500).json({ error: 'Failed to promote user to Sub-Admin' });
+  }
+});
+
 export default router;

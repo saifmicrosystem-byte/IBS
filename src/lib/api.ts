@@ -745,6 +745,32 @@ export const api = {
         body: JSON.stringify({ newPassword }),
       });
     },
+    deleteUser(userId: string) {
+      return adminRequest<{
+        deleted: boolean;
+        deletedUserId: string;
+        subAdmins: SubAdminRecord[];
+      }>(`/api/admin/users/${encodeURIComponent(userId)}`, {
+        method: 'DELETE',
+      });
+    },
+    makeUserSubAdmin(
+      userId: string,
+      payload: {
+        roleLabel: string;
+        permissions: AdminPermissionKey[];
+        passcode?: string;
+        useExistingPassword?: boolean;
+      }
+    ) {
+      return adminRequest<{ subAdmin: SubAdminRecord; subAdmins: SubAdminRecord[] }>(
+        `/api/admin/users/${encodeURIComponent(userId)}/make-subadmin`,
+        {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        }
+      );
+    },
   },
 
   studyHub: {

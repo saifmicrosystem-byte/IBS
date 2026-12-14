@@ -5,13 +5,18 @@ import {
   adminBootstraps,
   attempts,
   contests,
+  dailyCheckins,
+  giftClaims,
+  mistakeBookmarks,
   payments,
   paymentSettings,
   promoters,
   questions,
   referralCommissions,
+  schoolBatchMembers,
   subAdmins,
   users,
+  withdrawalRequests,
 } from '../../src/db/schema.ts';
 import { sanitizeAdminPermissions, type AdminPermissionKey } from '../config/adminPermissions.js';
 import type {
@@ -402,6 +407,67 @@ export const db = {
         return rows[0] ? mapUser(rows[0]) : null;
       } catch (err) {
         throw wrapDbError('users.updatePasswordHash', err);
+      }
+    },
+
+    async deleteById(id: string): Promise<{ deleted: boolean; deletedUser?: IUser }> {
+      try {
+        const numId = parseSerialId(id);
+        if (numId === null) return { deleted: false };
+
+        return await pgDb.transaction(async (tx) => {
+          const existingRows = await tx.select().from(users).where(eq(users.id, numId)).limit(1);
+          const target = existingRows[0];
+          if (!target) return { deleted: false };
+
+          const userKeys = Array.from(
+            new Set([String(target.id), target.uid].filter((k) => Boolean(k)))
+          );
+          const cleanEmail = target.email.trim().toLowerCase();
+
+          // Unlink downline referrals & decrement sponsor counter if applicable
+          await tx
+            .update(users)
+            .set({ referredByUserId: null })
+            .where(eq(users.referredByUserId, numId));
+
+          if (target.referredByUserId) {
+            await tx
+              .update(users)
+              .set({
+                directReferralsCount: sql`GREATEST(0, ${users.directReferralsCount} - 1)`,
+              })
+              .where(eq(users.id, target.referredByUserId));
+          }
+
+          await tx.delete(attempts).where(inArray(attempts.userId, userKeys));
+          await tx.delete(payments).where(inArray(payments.userId, userKeys));
+          await tx.delete(mistakeBookmarks).where(inArray(mistakeBookmarks.userId, userKeys));
+          await tx
+            .delete(promoters)
+            .where(or(inArray(promoters.userId, userKeys), eq(promoters.email, cleanEmail)));
+          await tx.delete(subAdmins).where(eq(subAdmins.email, cleanEmail));
+          await tx
+            .delete(referralCommissions)
+            .where(
+              or(
+                eq(referralCommissions.beneficiaryUserId, numId),
+                eq(referralCommissions.sourceUserId, numId)
+              )
+            );
+          await tx.delete(withdrawalRequests).where(eq(withdrawalRequests.userId, numId));
+          await tx.delete(dailyCheckins).where(eq(dailyCheckins.userId, numId));
+          await tx.delete(giftClaims).where(eq(giftClaims.userId, numId));
+          await tx.delete(schoolBatchMembers).where(eq(schoolBatchMembers.userId, numId));
+
+          const [removed] = await tx.delete(users).where(eq(users.id, numId)).returning();
+          return {
+            deleted: Boolean(removed),
+            deletedUser: removed ? mapUser(removed) : undefined,
+          };
+        });
+      } catch (err) {
+        throw wrapDbError('users.deleteById', err);
       }
     },
   },
